@@ -1,0 +1,21 @@
+{
+  "name": "scenario_001_basic_flow",
+  "seed": 42,
+  "symbols": ["AAPL", "MSFT", "NVDA"],
+  "duration_seconds": 60,
+  "market_events_per_second": 10000,
+  "venues": [
+    { "name": "EXA", "latency_micros": 50 },
+    { "name": "EXB", "latency_micros": 200 },
+    { "name": "EXC", "latency_micros": 1000 }
+  ],
+  "risk_limits": {
+    "max_order_size": 1000,
+    "price_collar_bps": 500,
+    "max_messages_per_ms": 20
+  },
+  "expected": {
+    "min_parent_orders": 5,
+    "max_reject_rate": 0.20
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "scenario": "imbalance_fakeout_ABC",
+  "description": "Decoy for imbalance_up_ABC. The same large bids appear at t=200ms but are cancelled at t=230ms with no follow-through aggressive buying and no price move. A naive detector that fires on the bid spike alone will be wrong here.",
+  "symbol": "ABC",
+  "baseline_book": {
+    "asks": [[100.02,10],[100.03,10],[100.04,10]],
+    "bids": [[100.01,10],[100.00,10],[99.99,10]]
+  },
+  "events": [
+    {"t_ms": 200, "type": "add_order", "id": "big_bid_1", "side": "B", "price": 100.01, "qty": 50},
+    {"t_ms": 200, "type": "add_order", "id": "big_bid_2", "side": "B", "price": 100.00, "qty": 40},
+    {"t_ms": 230, "type": "cancel",    "id": "big_bid_1"},
+    {"t_ms": 230, "type": "cancel",    "id": "big_bid_2"}
+  ],
+  "expected_signal": null,
+  "scoring": null
+}

@@ -1,0 +1,28 @@
+{
+  "scenario": "mean_reversion_REV",
+  "description": "Mean-reversion signal. A single large aggressive buy jolts the mid from ~100.00 to 100.10 at t=100ms. It is a one-off liquidity event with no follow-on buying. Liquidity refills at t=150ms and the mid reverts to ~100.01. A robust detector fades the spike (sells near 100.10, covers near 100.01). Contrast with momentum_MOM: identical surface pattern, opposite correct action.",
+  "symbol": "REV",
+  "baseline_book": {
+    "asks": [
+      [100.01,5],[100.02,5],[100.03,5],[100.04,5],[100.05,5],
+      [100.06,5],[100.07,5],[100.08,5],[100.09,5],[100.10,5]
+    ],
+    "bids": [
+      [100.00,5],[99.99,5],[99.98,5]
+    ]
+  },
+  "events": [
+    {"t_ms": 100, "type": "aggressive", "side": "B", "qty": 50},
+    {"t_ms": 150, "type": "add_order",  "side": "S", "price": 100.01, "qty": 10},
+    {"t_ms": 150, "type": "add_order",  "side": "S", "price": 100.02, "qty": 10}
+  ],
+  "expected_signal": {
+    "type": "mean_reversion",
+    "direction": "down",
+    "detect_by_ms": 130
+  },
+  "scoring": {
+    "entry_ref": 100.10,
+    "target":    100.01
+  }
+}

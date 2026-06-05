@@ -1,0 +1,23 @@
+{
+  "scenario": "xvenue_noise_XYZ",
+  "description": "Decoy for xvenue_arb_XYZ. Both venues reprice simultaneously at t=0ms — there is no exploitable latency gap between them. A strategy that fires on A.bid > B.ask without requiring the dislocation to persist will be wrong here.",
+  "symbol": "XYZ",
+  "venues": [
+    {"name": "A", "port_offset": 0},
+    {"name": "B", "port_offset": 1}
+  ],
+  "baseline_book": {
+    "asks": [[50.01,10]],
+    "bids": [[50.00,10]]
+  },
+  "events": [
+    {"t_ms": 0, "venue": "A", "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 0, "venue": "A", "type": "add_order",  "side": "B", "price": 50.04, "qty": 5},
+    {"t_ms": 0, "venue": "A", "type": "add_order",  "side": "S", "price": 50.05, "qty": 5},
+    {"t_ms": 0, "venue": "B", "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 0, "venue": "B", "type": "add_order",  "side": "B", "price": 50.04, "qty": 5},
+    {"t_ms": 0, "venue": "B", "type": "add_order",  "side": "S", "price": 50.05, "qty": 5}
+  ],
+  "expected_signal": null,
+  "scoring": null
+}

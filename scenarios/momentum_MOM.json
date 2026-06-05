@@ -1,0 +1,35 @@
+{
+  "scenario": "momentum_MOM",
+  "description": "Momentum signal. Every 20ms, a buyer-initiated trade lifts the offer by one tick, backed by real aggressive buy flow. Ten consecutive steps carry the mid from 100.005 to 100.105 (+10 ticks). A robust detector buys after the fast-MA / slow-MA cross and rides the continuation.",
+  "symbol": "MOM",
+  "baseline_book": {
+    "asks": [
+      [100.01,10],[100.02,10],[100.03,10],[100.04,10],[100.05,10],
+      [100.06,10],[100.07,10],[100.08,10],[100.09,10],[100.10,10],[100.11,10]
+    ],
+    "bids": [
+      [100.00,10],[99.99,10],[99.98,10]
+    ]
+  },
+  "events": [
+    {"t_ms":  20, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms":  40, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms":  60, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms":  80, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 100, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 120, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 140, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 160, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 180, "type": "aggressive", "side": "B", "qty": 10},
+    {"t_ms": 200, "type": "aggressive", "side": "B", "qty": 10}
+  ],
+  "expected_signal": {
+    "type": "momentum",
+    "direction": "up",
+    "detect_by_ms": 70
+  },
+  "scoring": {
+    "entry_ref": 100.04,
+    "target":    100.10
+  }
+}

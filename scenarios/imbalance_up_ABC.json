@@ -1,0 +1,23 @@
+{
+  "scenario": "imbalance_up_ABC",
+  "description": "Order-book imbalance signal. Heavy bid additions tilt the book; aggressive buyers sweep the offer. A fast strategy buys in the latency gap between the imbalance appearing (t=200ms) and the sweep (t=250ms).",
+  "symbol": "ABC",
+  "baseline_book": {
+    "asks": [[100.02,10],[100.03,10],[100.04,10]],
+    "bids": [[100.01,10],[100.00,10],[99.99,10]]
+  },
+  "events": [
+    {"t_ms": 200, "type": "add_order", "id": "big_bid_1", "side": "B", "price": 100.01, "qty": 50},
+    {"t_ms": 200, "type": "add_order", "id": "big_bid_2", "side": "B", "price": 100.00, "qty": 40},
+    {"t_ms": 250, "type": "aggressive", "side": "B", "qty": 20}
+  ],
+  "expected_signal": {
+    "type": "imbalance",
+    "direction": "up",
+    "detect_by_ms": 245
+  },
+  "scoring": {
+    "entry_ref": 100.02,
+    "target":    100.04
+  }
+}

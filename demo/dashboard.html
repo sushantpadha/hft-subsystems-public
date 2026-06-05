@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HFT Platform — End-to-End Dashboard</title>
+<style>
+  :root {
+    --bg:#0e1116; --panel:#161b22; --line:#30363d; --txt:#e6edf3; --muted:#8b949e;
+    --accent:#58a6ff; --green:#3fb950; --red:#f85149; --amber:#d29922;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:20px; }
+  .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+  .wrap { padding:20px 24px; max-width:1100px; margin:0 auto; }
+  .controls { display:flex; gap:10px; align-items:center; margin-bottom:18px; flex-wrap:wrap; }
+  button { background:var(--accent); color:#04101f; border:0; padding:8px 16px;
+    border-radius:6px; font-weight:600; cursor:pointer; font-size:14px; }
+  button.secondary { background:#21262d; color:var(--txt); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  label { color:var(--muted); font-size:13px; }
+  .pipeline { display:flex; align-items:stretch; gap:0; margin:10px 0 22px; }
+  .stage { flex:1; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:12px; min-height:104px; transition:all .18s ease; position:relative; }
+  .stage h3 { margin:0 0 6px; font-size:13px; letter-spacing:.5px; }
+  .stage .desc { color:var(--muted); font-size:11px; line-height:1.35; }
+  .stage.active { border-color:var(--accent); box-shadow:0 0 0 2px rgba(88,166,255,.35);
+    transform:translateY(-3px); }
+  .stage.ok { border-color:var(--green); box-shadow:0 0 0 2px rgba(63,185,80,.4); }
+  .stage.bad { border-color:var(--red); box-shadow:0 0 0 2px rgba(248,81,73,.4); }
+  .arrow { align-self:center; color:var(--muted); padding:0 6px; font-size:20px; }
+  .arrow.lit { color:var(--accent); }
+  .badge { position:absolute; top:8px; right:10px; font-size:11px; padding:2px 7px;
+    border-radius:10px; background:#21262d; color:var(--muted); }
+  .badge.ok { background:rgba(63,185,80,.18); color:var(--green); }
+  .badge.bad { background:rgba(248,81,73,.18); color:var(--red); }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:14px; color:var(--muted); font-weight:600; }
+  .bbo { display:flex; gap:18px; font-variant-numeric:tabular-nums; }
+  .bbo .col { flex:1; }
+  .bbo .k { color:var(--muted); font-size:12px; }
+  .bbo .bid { color:var(--green); font-size:22px; font-weight:700; }
+  .bbo .ask { color:var(--red); font-size:22px; font-weight:700; }
+  .counters { display:flex; gap:14px; flex-wrap:wrap; }
+  .counter { flex:1; min-width:90px; text-align:center; background:#0d1117;
+    border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .counter .n { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .counter .l { font-size:11px; color:var(--muted); margin-top:2px; }
+  .venues { display:flex; gap:10px; margin-top:8px; flex-wrap:wrap; }
+  .venue { flex:1; min-width:80px; background:#0d1117; border:1px solid var(--line);
+    border-radius:8px; padding:8px; text-align:center; transition:all .18s; }
+  .venue.lit { border-color:var(--accent); box-shadow:0 0 0 2px rgba(88,166,255,.3); }
+  .venue .vn { font-weight:700; font-size:14px; }
+  .venue .vs { color:var(--muted); font-size:11px; }
+  .venue .vq { color:var(--accent); font-size:18px; font-weight:700; min-height:22px; }
+  #log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px;
+    background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:10px;
+    height:200px; overflow:auto; white-space:pre-wrap; line-height:1.5; }
+  .log-accept { color:var(--green); }
+  .log-reject { color:var(--red); }
+  .log-market { color:var(--accent); }
+  .legend { color:var(--muted); font-size:12px; line-height:1.6; margin-top:18px; }
+  .legend b { color:var(--txt); }
+  .err { color:var(--red); padding:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HFT Platform — End-to-End Dashboard</h1>
+  <div class="sub">Watch one market tick / order flow through every subsystem. Data comes from a real run of the C++ integration harness (<code>--json</code>).</div>
+</header>
+
+<div class="wrap">
+  <div class="controls">
+    <button id="play">▶ Play</button>
+    <button id="step" class="secondary">Step ▶</button>
+    <button id="reset" class="secondary">↺ Reset</button>
+    <label>Speed
+      <select id="speed">
+        <option value="1400">Slow</option>
+        <option value="850" selected>Normal</option>
+        <option value="350">Fast</option>
+      </select>
+    </label>
+    <span id="status" class="sub"></span>
+  </div>
+
+  <div class="pipeline" id="pipeline">
+    <div class="stage" data-stage="EXCHANGE"><h3>EXCHANGE</h3><div class="desc">The market streams price updates (ITCH protocol).</div></div>
+    <div class="arrow" data-arrow="0">→</div>
+    <div class="stage" data-stage="FEED"><h3>FEED HANDLER</h3><div class="desc">Rebuilds the order book, computes the BBO.</div></div>
+    <div class="arrow" data-arrow="1">→</div>
+    <div class="stage" data-stage="STRATEGY"><h3>STRATEGY</h3><div class="desc">Decides when to send an order.</div></div>
+    <div class="arrow" data-arrow="2">→</div>
+    <div class="stage" data-stage="RISK"><h3>RISK GATEWAY</h3><div class="desc">Safety checks before anything hits the market.</div><span class="badge" data-badge="RISK"></span></div>
+    <div class="arrow" data-arrow="3">→</div>
+    <div class="stage" data-stage="SOR"><h3>SMART ROUTER</h3><div class="desc">Splits the order across venues, sends in parallel.</div></div>
+    <div class="arrow" data-arrow="4">→</div>
+    <div class="stage" data-stage="VENUES"><h3>VENUES</h3><div class="desc">The exchanges receiving the child orders.</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Latest BBO (Best Bid / Offer)</h2>
+      <div class="bbo">
+        <div class="col"><div class="k">BID (buyers)</div><div class="bid" id="bid">—</div><div class="k" id="bidsz"></div></div>
+        <div class="col"><div class="k">ASK (sellers)</div><div class="ask" id="ask">—</div><div class="k" id="asksz"></div></div>
+      </div>
+      <h2 style="margin-top:16px">Venues — child orders received</h2>
+      <div class="venues" id="venues"></div>
+    </div>
+    <div class="card">
+      <h2>Tally</h2>
+      <div class="counters">
+        <div class="counter"><div class="n" id="c_market">0</div><div class="l">market events</div></div>
+        <div class="counter"><div class="n" style="color:var(--green)" id="c_accept">0</div><div class="l">accepted</div></div>
+        <div class="counter"><div class="n" style="color:var(--red)" id="c_reject">0</div><div class="l">rejected</div></div>
+        <div class="counter"><div class="n" style="color:var(--accent)" id="c_child">0</div><div class="l">child orders</div></div>
+      </div>
+      <h2 style="margin-top:16px">Event log</h2>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <b>How to read this:</b> a <b>market</b> event lights EXCHANGE→FEED and updates the BBO.
+    An <b>order</b> lights STRATEGY→RISK; if RISK is <b style="color:var(--green)">green</b> it passed all
+    checks and the SMART ROUTER fans it out to the VENUES; if RISK is <b style="color:var(--red)">red</b> the
+    order is blocked (ERR_SIZE = too big, ERR_PRICE = outside the price collar, ERR_RATE = too many orders too fast)
+    and never reaches the market.
+  </div>
+</div>
+
+<script src="trace.js"></script>
+<script>
+(function () {
+  const trace = window.TRACE;
+  const $ = (s, r=document) => r.querySelector(s);
+  const stages = {};
+  document.querySelectorAll('.stage').forEach(el => stages[el.dataset.stage] = el);
+  const arrows = [...document.querySelectorAll('.arrow')];
+  const riskBadge = $('[data-badge="RISK"]');
+  const logEl = $('#log');
+  const venuesEl = $('#venues');
+
+  if (!Array.isArray(trace)) {
+    document.querySelector('.wrap').innerHTML =
+      '<div class="err">Could not load <code>trace.js</code>. Generate it with '
+      + '<code>./demo/gen_trace.sh</code> and open this page over http '
+      + '(<code>cd demo &amp;&amp; python3 -m http.server</code>) or just keep trace.js next to this file.</div>';
+    return;
+  }
+
+  // Discover venues from the trace.
+  const venueOrder = [];
+  trace.forEach(e => {
+    if (e.type === 'order' && Array.isArray(e.children)) e.children.forEach(c => {
+      if (!venueOrder.includes(c.venue)) venueOrder.push(c.venue);
+    });
+  });
+  const venueEls = {};
+  venuesEl.innerHTML = '';
+  venueOrder.forEach(v => {
+    const d = document.createElement('div');
+    d.className = 'venue';
+    d.innerHTML = `<div class="vn">${v}</div><div class="vq" data-q="${v}">0</div><div class="vs">shares total</div>`;
+    venuesEl.appendChild(d);
+    venueEls[v] = d;
+  });
+
+  const counters = { market:0, accept:0, reject:0, child:0 };
+  const venueTotals = {};
+  let idx = 0, timer = null;
+
+  function clearHi() {
+    Object.values(stages).forEach(s => s.classList.remove('active','ok','bad'));
+    arrows.forEach(a => a.classList.remove('lit'));
+    Object.values(venueEls).forEach(v => v.classList.remove('lit'));
+    riskBadge.className = 'badge'; riskBadge.textContent = '';
+  }
+  function lite(name){ stages[name].classList.add('active'); }
+  function arrowsUpTo(n){ for(let i=0;i<n;i++) arrows[i].classList.add('lit'); }
+  function log(cls, msg){
+    const line = document.createElement('div');
+    line.className = cls; line.textContent = msg;
+    logEl.appendChild(line); logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setCounters(){
+    $('#c_market').textContent = counters.market;
+    $('#c_accept').textContent = counters.accept;
+    $('#c_reject').textContent = counters.reject;
+    $('#c_child').textContent = counters.child;
+  }
+
+  function applyMarket(e){
+    lite('EXCHANGE'); lite('FEED'); arrows[0].classList.add('lit');
+    const b = e.bbo;
+    $('#bid').textContent = b.bid ? b.bid.toFixed(2) : '—';
+    $('#ask').textContent = b.ask ? b.ask.toFixed(2) : '—';
+    $('#bidsz').textContent = b.bid_size ? (b.bid_size + ' sh') : '';
+    $('#asksz').textContent = b.ask_size ? (b.ask_size + ' sh') : '';
+    counters.market++;
+    log('log-market', `EXCHANGE → FEED  ${e.symbol} ${e.side==='B'?'BUY ':'SELL'} ${e.shares} @ ${e.price.toFixed(2)}  ⇒ BBO ${b.bid.toFixed(2)} / ${b.ask.toFixed(2)}`);
+  }
+
+  function applyOrder(e){
+    lite('STRATEGY'); lite('RISK'); arrowsUpTo(3);
+    if (e.verdict === 'ACCEPT') {
+      stages.RISK.classList.add('ok');
+      riskBadge.className = 'badge ok'; riskBadge.textContent = 'ACCEPT';
+      lite('SOR'); lite('VENUES'); arrowsUpTo(5);
+      counters.accept++;
+      let parts = [];
+      (e.children||[]).forEach(c => {
+        counters.child++;
+        venueTotals[c.venue] = (venueTotals[c.venue]||0) + c.shares;
+        const el = venueEls[c.venue];
+        if (el){ el.classList.add('lit'); el.querySelector(`[data-q="${c.venue}"]`).textContent = venueTotals[c.venue]; }
+        parts.push(`${c.venue} ${c.shares}`);
+      });
+      log('log-accept', `ORDER #${e.id} ${e.side==='B'?'BUY ':'SELL'} ${e.shares} @ ${e.price.toFixed(2)}  → RISK ACCEPT → SOR split [${parts.join(' | ')}]`);
+    } else {
+      stages.RISK.classList.add('bad');
+      riskBadge.className = 'badge bad'; riskBadge.textContent = e.reason || 'REJECT';
+      counters.reject++;
+      log('log-reject', `ORDER #${e.id} ${e.side==='B'?'BUY ':'SELL'} ${e.shares} @ ${e.price.toFixed(2)}  → RISK REJECT (${e.reason}) — blocked, never reaches the market`);
+    }
+  }
+
+  function stepOnce(){
+    if (idx >= trace.length) { stop(); $('#status').textContent = 'done.'; return false; }
+    const e = trace[idx++];
+    clearHi();
+    if (e.type === 'market') applyMarket(e);
+    else if (e.type === 'order') applyOrder(e);
+    else if (e.type === 'summary') { log('', `— summary: ${e.accepted} accepted, ${e.rejected} rejected, ${e.children} child orders across ${e.venues} venues —`); }
+    setCounters();
+    $('#status').textContent = `event ${idx} / ${trace.length}`;
+    return true;
+  }
+
+  function play(){
+    if (timer) return;
+    $('#play').textContent = '⏸ Pause';
+    const tick = () => { if (!stepOnce()) return; timer = setTimeout(tick, +$('#speed').value); };
+    tick();
+  }
+  function stop(){ clearTimeout(timer); timer=null; $('#play').textContent='▶ Play'; }
+  function reset(){
+    stop(); idx=0; counters.market=counters.accept=counters.reject=counters.child=0;
+    for (const k in venueTotals) delete venueTotals[k];
+    Object.values(venueEls).forEach(v => { v.classList.remove('lit'); v.querySelector('.vq').textContent='0'; });
+    clearHi(); setCounters(); logEl.innerHTML='';
+    $('#bid').textContent='—'; $('#ask').textContent='—'; $('#bidsz').textContent=''; $('#asksz').textContent='';
+    $('#status').textContent = `${trace.length} events loaded`;
+  }
+
+  $('#play').onclick = () => { timer ? stop() : play(); };
+  $('#step').onclick = () => { stop(); stepOnce(); };
+  $('#reset').onclick = reset;
+  reset();
+})();
+</script>
+</body>
+</html>

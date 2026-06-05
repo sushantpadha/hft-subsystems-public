@@ -1,0 +1,20 @@
+{
+  "name": "scenario_002_rejects_and_routing",
+  "seed": 1337,
+  "symbols": ["AAPL", "MSFT"],
+  "duration_seconds": 30,
+  "market_events_per_second": 5000,
+  "venues": [
+    { "name": "EXA", "latency_micros": 80 },
+    { "name": "EXB", "latency_micros": 400 }
+  ],
+  "risk_limits": {
+    "max_order_size": 200,
+    "price_collar_bps": 100,
+    "max_messages_per_ms": 5
+  },
+  "expected": {
+    "min_parent_orders": 10,
+    "max_reject_rate": 0.50
+  }
+}

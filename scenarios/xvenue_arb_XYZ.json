@@ -1,0 +1,31 @@
+{
+  "scenario": "xvenue_arb_XYZ",
+  "description": "Cross-venue latency arbitrage. An informed buyer lifts Venue A at t=0ms, repricing it to 50.04/50.05. Venue B remains stale at 50.00/50.01 for 30ms. During the dislocation window A.bid (50.04) > B.ask (50.01) — buy B at 50.01 and profit when B catches up at t=30ms. Run two feed handler instances: one on base-port (venue A) and one on base-port+1 (venue B).",
+  "symbol": "XYZ",
+  "venues": [
+    {"name": "A", "port_offset": 0},
+    {"name": "B", "port_offset": 1}
+  ],
+  "baseline_book": {
+    "asks": [[50.01,10]],
+    "bids": [[50.00,10]]
+  },
+  "events": [
+    {"t_ms":  0, "venue": "A", "type": "aggressive",  "side": "B", "qty": 10},
+    {"t_ms":  0, "venue": "A", "type": "add_order",   "side": "B", "price": 50.04, "qty": 5},
+    {"t_ms":  0, "venue": "A", "type": "add_order",   "side": "S", "price": 50.05, "qty": 5},
+    {"t_ms": 30, "venue": "B", "type": "aggressive",  "side": "B", "qty": 10},
+    {"t_ms": 30, "venue": "B", "type": "add_order",   "side": "B", "price": 50.04, "qty": 5},
+    {"t_ms": 30, "venue": "B", "type": "add_order",   "side": "S", "price": 50.05, "qty": 5}
+  ],
+  "expected_signal": {
+    "type": "cross_venue_arb",
+    "direction": "buy_lag_venue",
+    "detect_by_ms": 25
+  },
+  "scoring": {
+    "entry_venue": "B",
+    "entry_ref": 50.01,
+    "target": 50.04
+  }
+}
