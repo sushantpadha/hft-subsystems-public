@@ -12,7 +12,7 @@
 // TcpVenueClient (defined below) is node-plumbing — not graded, AI-allowed.
 // Assessed student work lives in:
 //   trading_firm/feed_handler/FeedHandler.cpp     (Group 1)
-//   trading_firm/strategy/StrategyEngine.cpp      (Group 1/2)
+//   trading_firm/strategy/StrategyEngine.cpp      (Group 5 harness; Groups 1 & 2 strategies)
 //   trading_firm/sor/SmartOrderRouter.cpp         (Group 3)
 //   trading_firm/risk_gateway/RiskGateway.cpp     (Group 4)
 //

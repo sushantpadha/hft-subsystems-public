@@ -10,7 +10,7 @@ cmake -S . -B build && cmake --build build -j
 The pipeline being demonstrated:
 
 ```
-EXCHANGE feed -> FEED HANDLER -> STRATEGY -> RISK GATEWAY -> SMART ORDER ROUTER -> VENUES
+EXCHANGE feed -> FEED HANDLER -> STRATEGY -> SMART ORDER ROUTER -> RISK GATEWAY -> VENUES
 ```
 
 ---

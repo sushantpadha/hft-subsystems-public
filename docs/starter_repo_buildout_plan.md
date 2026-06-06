@@ -32,8 +32,9 @@ a student. Read the guardrails before doing anything.
    `ctest` shows the new tests failing/skipped with a clear "not implemented"
    message, and all existing `common/` primitive tests still pass.
 
-3. **Group numbers must follow README §2, not `docs/next_steps.md`.** `next_steps.md`
-   uses a stale mapping. The authoritative ownership is:
+3. **Group numbers must follow README §2.** It is the single source of truth for
+   ownership; the other `docs/` files are aligned to it. The authoritative
+   ownership is:
 
    | Group | Subsystems |
    |---|---|

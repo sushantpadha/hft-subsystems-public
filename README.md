@@ -289,7 +289,7 @@ The policy is **two-tier**, split by directory:
 
 * The provided infrastructure in `common/` (domain types, the ITCH/OUCH codec, networking and sequence helpers, containers) is trusted, given to you, and not graded — read it and use AI freely to understand and modify it. 
 
-* Your subsystem work under `exchange/` and `trading_firm/` is **AI-free**, with a short allowlist of non-assessed mechanical exceptions (build wiring, test code, CLI/config parsing, logging, TUI, perf measurement).
+* Your subsystem work under `exchange/` and `trading_firm/` is **AI-free**, with a short allowlist of non-assessed mechanical exceptions (build wiring, test code, CLI/config parsing, logging, TUI, perf measurement). The same AI-free rule extends to the four `inject_*` function bodies in `simulator/signal_generator.cpp` (Groups 3 & 4's Signal Generator) — they are graded student work even though the file lives under `simulator/`; the rest of `simulator/` is provided scaffolding.
 
 For the operative rules — the full allowlist and what AI may assist with as a teaching aid — see **`AGENTS.md`** in the root of the repository.
 
