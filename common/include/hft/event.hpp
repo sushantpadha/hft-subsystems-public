@@ -58,6 +58,7 @@ struct CancelOrder{
     OrderId cancel_order{};
     OrderId order_id{};
     VenueId venue_id{};
+    int shares{};
 };
 
 

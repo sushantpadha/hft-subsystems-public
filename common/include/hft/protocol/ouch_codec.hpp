@@ -73,6 +73,12 @@ inline size_t encode_enter_order(const EnterOrderMessage& msg, std::span<std::by
     return sizeof(msg);
 }
 
+inline size_t encode_cancel_order(const CancelOrderMessage& msg, std::span<std::byte> out){
+    if (out.size() < sizeof(msg)) return 0;
+    std::memcpy(out.data(), &msg, sizeof(msg));
+    return sizeof(msg);
+}
+
 inline size_t encode_accepted(const OrderAcceptedMessage& msg, std::span<std::byte> out) {
     if (out.size() < sizeof(msg)) return 0;
     std::memcpy(out.data(), &msg, sizeof(msg));

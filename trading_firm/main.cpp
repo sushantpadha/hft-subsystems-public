@@ -98,6 +98,41 @@ struct TcpVenueClient : public hft::IVenueClient {
         if (fd_ >= 0) ::close(fd_);
         if (recv_thread_.joinable()) recv_thread_.join();
     }
+    hft::SendResult send(const hft::CancelOrder& order) override{
+          if (!connected_)
+            return {hft::SendStatus::Disconnected};
+
+        CancelOrderMessage msg{};
+        msg.message_type = 'O';
+
+        // Build 14-char token from child_id (format into a larger scratch buffer
+        // then copy, because the %llu format can be wider than 14 chars).
+        char token_buf[24];
+        std::snprintf(token_buf, sizeof(token_buf), "%014llu",
+                      static_cast<unsigned long long>(order.order_id));
+        std::memcpy(msg.user_order_token, token_buf, 14);
+        msg.message_type ='X';
+        msg.shares = order.shares;
+       
+        char reject_reason{};
+        // if (!risk_.validate_order(msg, &reject_reason)) {
+        //     std::cerr << "[venue_client] Risk REJECTED order (reason="
+        //               << reject_reason << ")\n";
+        //     return {hft::SendStatus::QueueFull};
+        // }
+
+        std::array<std::byte, sizeof(msg)> buf{};
+        encode_cancel_order(msg, buf);
+
+        std::lock_guard lock{send_mu_};
+        if (!hft::net::write_all(fd_, buf)) {
+            std::cerr << "[venue_client] write_all failed\n";
+            return {hft::SendStatus::Disconnected};
+        }
+        return {hft::SendStatus::Sent};
+    }
+
+
 
     hft::SendResult send(const hft::ChildOrder& order) override {
         if (!connected_)

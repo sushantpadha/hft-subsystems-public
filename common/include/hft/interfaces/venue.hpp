@@ -8,6 +8,7 @@ class IVenueClient {
 public:
     virtual ~IVenueClient() = default;
     virtual SendResult send(const ChildOrder& order) = 0;
+    virtual SendResult send(const CancelOrder& order)=0;
 };
 
 // Non-owning venue registry entry. Built once at startup in main(),

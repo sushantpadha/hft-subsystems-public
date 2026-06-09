@@ -33,7 +33,7 @@ public:
 
     void SmartOrderRouter::route_order(
     const hft::CancelOrder& parent,
-    hft::FixedVector<hft::Cancel;, 16>& out_child_orders //! was EnterOrderMessage,8
+    hft::FixedVector<hft::CancelOrder, 16>& out_child_orders //! was EnterOrderMessage,8
 ) ;
 };
 
