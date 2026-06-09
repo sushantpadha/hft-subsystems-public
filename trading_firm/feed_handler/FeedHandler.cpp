@@ -1,92 +1,209 @@
 #include "FeedHandler.hpp"
 
+#include "hft/endian.hpp"
+#include "hft/fixed_vector.hpp"
+#include "hft/protocol/itch_codec.hpp"
+#include "hft/protocol/sequence.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <span>
+#include <type_traits>
+#include <variant>
+
 namespace trading::feed {
+namespace itch = hft::protocol::itch50;
 
-void LimitOrderBook::add_order(hft::Side side, hft::OrderId order_id, hft::Price price, hft::Quantity qty) {
-    // TODO(group1): Insert a resting order into the correct side of the L3 book.
-    // Find or create the price level (bids sorted high->low, asks low->high),
-    // append the order, and keep a running total_qty for fast BBO reads.
-    (void)side;
-    (void)order_id;
-    (void)price;
-    (void)qty;
-    (void)bids;
-    (void)asks;
+namespace {
+
+struct Order {
+  hft::OrderId id{};
+  hft::Side side{};
+  hft::Price price{};
+  hft::Quantity qty{};
+};
+
+struct Book {
+  hft::Symbol symbol{};
+  hft::FixedVector<Order, 4096> orders{};
+};
+
+hft::Symbol symbol_from(const char raw[8]) {
+  hft::Symbol out{};
+  std::memcpy(out.data(), raw, out.size());
+  return out;
 }
 
-void LimitOrderBook::execute_order(uint64_t order_id, hft::Quantity qty) {
-    // TODO(group1): Find the resting order by id, reduce its quantity (and the
-    // level's total_qty) by the executed amount, and remove it when it reaches 0.
-    (void)order_id;
-    (void)qty;
+bool add(Book &book, hft::Side side, hft::OrderId id, hft::Price price,
+         hft::Quantity qty) {
+  return qty != 0 && book.orders.push_back(Order{id, side, price, qty});
 }
 
-hft::BookUpdate LimitOrderBook::get_bbo() const { //! BboUpdate → BookUpdate
-    // TODO(group1): Return the current best bid / best ask (price + aggregate
-    // size) for this book. The top of `bids` / `asks` is the BBO once the book
-    // is correctly sorted.
-    hft::BookUpdate bbo{}; //! BboUpdate → BookUpdate
-    bbo.symbol = symbol_;
-    (void)bids;
-    (void)asks;
-    return bbo;
+bool reduce(Book &book, hft::OrderId id, hft::Quantity qty) {
+  for (std::size_t i = 0; i < book.orders.size(); ++i) {
+    Order &order = book.orders[i];
+    if (order.id != id) continue;
+    const hft::Quantity removed = std::min(order.qty, qty);
+    order.qty -= removed;
+    if (order.qty == 0) book.orders.erase_unstable(i);
+    return true;
+  }
+  return false;
 }
 
-FeedHandler::FeedHandler(hft::IMarketDataSink& sink)
-    : books_(std::make_unique<hft::FixedVector<LimitOrderBook, 16>>()), sink_(sink) {}
+hft::BookUpdate quote(const Book &book) {
+  hft::BookUpdate out{};
+  out.symbol = book.symbol;
+  hft::Price best_bid = std::numeric_limits<hft::Price>::min();
+  hft::Price best_ask = std::numeric_limits<hft::Price>::max();
 
-void FeedHandler::handle_packet(const char* data, size_t len, hft::VenueId venue_id) { //! added VenueId param
-    // TODO(group1): Parse one MoldUDP-lite framed ITCH 5.0 datagram and update
-    // the book (see README §1, subsystem 1).
-    //
-    // Provided helpers to use (all in common/ — no need to implement these):
-    //
-    //   #include "hft/protocol/itch_codec.hpp"
-    //   #include "hft/protocol/sequence.hpp"
-    //
-    //   auto span = std::span{reinterpret_cast<const std::byte*>(data), len};
-    //
-    //   1. UNFRAME: auto fv = hft::protocol::itch50::unframe(span);
-    //              if (!fv.ok()) return;  // malformed datagram, drop
-    //              // fv.value() → FrameView { .sequence_number, .message_type, .body }
-    //
-    //   2. GAP DETECTION (your work — required):
-    //              auto status = seq_tracker_.observe(fv.value().sequence_number);
-    //              if (status.kind == SeqStatus::Kind::Gap) {
-    //                  // Log the gap, flag the book stale — YOUR policy goes here.
-    //                  std::cerr << "GAP: expected " << status.expected << "\n";
-    //              }
-    //              (Keep a hft::protocol::SequenceTracker seq_tracker_ member.)
-    //
-    //   3. DISPATCH: auto msg = hft::protocol::itch50::decode_message(fv.value());
-    //              if (!msg.ok()) return;
-    //              std::visit([&](auto& m) { /* handle AddOrderMessage / etc */ },
-    //                         msg.value());
-    //
-    //   4. BOOK UPDATE (your work — the core lesson):
-    //              For AddOrderMessage 'A':  call add_order(...) on the right book.
-    //              For OrderExecutedMessage 'E': call execute_order(...).
-    //              Use hft::common::load_be<uint32_t>(ptr) or swap32() to read fields.
-    //
-    //   5. PUBLISH BBO: sink_.on_book_update(book.get_bbo()); //! on_bbo_update → on_book_update
-
-    (void)data;
-    (void)len;
-    (void)venue_id; //! suppress unused warning until group1 implements routing
-    (void)books_;
-    (void)sink_;
+  for (const Order &order : book.orders) {
+    if (order.side == hft::Side::Buy && order.price > best_bid) best_bid = order.price;
+    if (order.side == hft::Side::Sell && order.price < best_ask) best_ask = order.price;
+  }
+  for (const Order &order : book.orders) {
+    if (order.side == hft::Side::Buy && order.price == best_bid) out.bid_size += order.qty;
+    if (order.side == hft::Side::Sell && order.price == best_ask) out.ask_size += order.qty;
+  }
+  if (out.bid_size != 0) out.bid_price = best_bid;
+  if (out.ask_size != 0) out.ask_price = best_ask;
+  return out;
 }
 
-const hft::IVenueState* FeedHandler::get_venue_state(hft::VenueId) const {
-    // TODO(group1): Return the IVenueState for the given venue (LimitOrderBook
-    // should implement IVenueState so SE can pull depth during the callback).
+uint32_t top_qty(const Book &book, hft::Side side) {
+  hft::BookUpdate q = quote(book);
+  return side == hft::Side::Buy ? q.bid_size : q.ask_size;
+}
+
+} // namespace
+
+class FeedHandler::Impl {
+public:
+  explicit Impl(hft::IMarketDataSink &s) : sink(s) {}
+
+  Book *find(const hft::Symbol &symbol) {
+    for (auto &book : books) if (book.symbol == symbol) return &book;
     return nullptr;
+  }
+
+  const Book *find(const hft::Symbol &symbol) const {
+    for (const auto &book : books) if (book.symbol == symbol) return &book;
+    return nullptr;
+  }
+
+  Book *get(const hft::Symbol &symbol) {
+    if (Book *book = find(symbol)) return book;
+    Book *book = books.emplace_back();
+    if (book != nullptr) book->symbol = symbol;
+    return book;
+  }
+
+  void mark_stale() {
+    stale = true;
+    good_after_gap = 0;
+  }
+
+  void cache(const hft::BookUpdate &update) {
+    for (auto &old : latest) {
+      if (old.symbol == update.symbol) {
+        old = update;
+        return;
+      }
+    }
+    if (!latest.full()) latest.push_back(update);
+  }
+
+  hft::IMarketDataSink &sink;
+  hft::FixedVector<Book, 16> books{};
+  hft::FixedVector<hft::BookUpdate, 16> latest{};
+  hft::protocol::SequenceTracker seq{};
+  hft::BookUpdate empty{};
+  hft::VenueId venue_id{0};
+  bool has_venue{false};
+  bool stale{false};
+  uint8_t good_after_gap{0};
+};
+
+FeedHandler::FeedHandler(hft::IMarketDataSink &sink)
+    : impl_(std::make_unique<Impl>(sink)) {}
+
+FeedHandler::~FeedHandler() = default;
+
+void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue_id) {
+  if (data == nullptr || len == 0) return;
+  impl_->venue_id = venue_id;
+  impl_->has_venue = true;
+
+  auto frame = itch::unframe(std::span<const std::byte>{
+      reinterpret_cast<const std::byte *>(data), len});
+  if (!frame.ok()) return;
+
+  const auto seq = impl_->seq.observe(frame.value().sequence_number);
+  if (seq.kind == hft::protocol::SeqStatus::Kind::Gap) impl_->mark_stale();
+  else if (seq.kind == hft::protocol::SeqStatus::Kind::Duplicate) return;
+  else if (impl_->stale && ++impl_->good_after_gap >= 3) impl_->stale = false;
+
+  auto decoded = itch::decode_message(frame.value());
+  if (!decoded.ok()) return;
+
+  Book *changed = nullptr;
+  std::visit([&](const auto &msg) {
+    using Msg = std::decay_t<decltype(msg)>;
+    if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
+      Book *book = impl_->get(symbol_from(msg.stock));
+      if (book == nullptr) {
+        impl_->mark_stale();
+        return;
+      }
+      const hft::Side side = msg.buy_sell_indicator == 'B' ? hft::Side::Buy
+                                                           : hft::Side::Sell;
+      const bool ok = add(*book, side, hft::common::swap64(msg.order_reference_number),
+                          hft::common::swap32(msg.price),
+                          hft::common::swap32(msg.shares));
+      if (!ok) impl_->mark_stale();
+      changed = book;
+    } else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
+      const auto id = hft::common::swap64(msg.order_reference_number);
+      const auto qty = hft::common::swap32(msg.executed_shares);
+      for (auto &book : impl_->books) if (reduce(book, id, qty)) {
+        changed = &book;
+        break;
+      }
+    } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
+      const auto id = hft::common::swap64(msg.order_reference_number);
+      const auto qty = hft::common::swap32(msg.canceled_shares);
+      for (auto &book : impl_->books) if (reduce(book, id, qty)) {
+        changed = &book;
+        break;
+      }
+    }
+  }, decoded.value());
+
+  if (changed == nullptr) return;
+  hft::BookUpdate update = quote(*changed);
+  update.venue_id = impl_->venue_id;
+  update.is_stale = impl_->stale;
+  impl_->cache(update);
+  impl_->sink.on_book_update(update);
 }
 
-const hft::BookUpdate& FeedHandler::get_bbo(const hft::Symbol& symbol) const { //! BboUpdate → BookUpdate; internal helper
-    // TODO(group1): Return a reference to the latest BBO for `symbol`.
-    (void)symbol;
-    return empty_bbo_;
+const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId venue_id) const {
+  return !impl_->has_venue || venue_id == impl_->venue_id ? this : nullptr;
 }
 
-}  // namespace trading::feed
+hft::VenueId FeedHandler::venue_id() const { return impl_->venue_id; }
+bool FeedHandler::is_stale() const { return impl_->stale; }
+
+const hft::BookUpdate &FeedHandler::bbo(const hft::Symbol &symbol) const {
+  for (const auto &update : impl_->latest) if (update.symbol == symbol) return update;
+  return impl_->empty;
+}
+
+uint32_t FeedHandler::depth_qty(const hft::Symbol &symbol, hft::Side side,
+                                int level) const {
+  const Book *book = impl_->find(symbol);
+  return book == nullptr || level != 0 ? 0 : top_qty(*book, side);
+}
+
+} // namespace trading::feed
