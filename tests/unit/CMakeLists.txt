@@ -15,3 +15,13 @@ target_link_libraries(unit_tests PRIVATE
     exchange_md_publisher
 )
 gtest_discover_tests(unit_tests)
+
+# Standalone target for the momentum strategy (isolated so it builds
+# independently of the currently-broken unit_tests). Test code is AI-allowed.
+add_executable(momentum_tests test_momentum_strategy.cpp)
+target_link_libraries(momentum_tests PRIVATE
+    hft_common
+    GTest::gtest_main
+    trading_firm_strategy
+)
+gtest_discover_tests(momentum_tests)

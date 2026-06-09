@@ -13,6 +13,7 @@ constexpr std::size_t MAX_VENUES  = 4;
 constexpr std::size_t MAX_SYMBOLS = 16;
 constexpr std::size_t FAST_N      = 4;
 constexpr std::size_t SLOW_N      = 16;
+constexpr hft::Price DELTA = 100;
 
 struct PriceSeries {
     std::array<int64_t, SLOW_N> mids{};
@@ -28,10 +29,10 @@ class MomentumStrategy : public hft::IStrategy {
 private:
     PriceSeries series_[MAX_VENUES][MAX_SYMBOLS];
     hft::Symbol known_[MAX_SYMBOLS];
-    int32_t symbol_count{0};
+    std::size_t symbol_count{0};
 
     void momentum_signal_handler(hft::VenueId venue_id, std::size_t symbol_id,
-                                 int64_t mid_price, hft::ISmartOrderRouter& sor);
+                                 hft::Price bid_price, hft::Price ask_price, hft::ISmartOrderRouter& sor);
 
 public:
     void on_update(const hft::BookUpdate& update, hft::ISmartOrderRouter& sor) override;
