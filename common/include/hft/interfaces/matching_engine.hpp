@@ -28,6 +28,16 @@ public:
         const protocol::ouch42::EnterOrderMessage& order,
         MatchResult& out_result
     ) = 0;
+
+    virtual void process_cancel_order(
+        const protocol::ouch42::CancelOrderMessage& order,
+        MatchResult& out_result
+    ) = 0;
+
+    virtual void process_replace_order(
+        const protocol::ouch42::ReplaceOrderMessage& order,
+        MatchResult& out_result
+    ) = 0;
 };
 
 }  // namespace hft
