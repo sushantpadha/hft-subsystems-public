@@ -3,10 +3,11 @@
 #include "hft/interfaces/matching_engine.hpp"
 #include "hft/fixed_vector.hpp"
 #include<optional>
+#include<vector>
 
 namespace exchange::matching {
 
-struct LimitOrder {
+    struct LimitOrder {
     char user_order_token[14];
     uint32_t shares;
     uint32_t price;
@@ -15,14 +16,22 @@ struct LimitOrder {
 
 class MatchingEngine : public hft::IMatchingEngine {
 private:
-    hft::FixedVector<LimitOrder, 1024> bids_;
-    hft::FixedVector<LimitOrder, 1024> asks_;
+    const size_t symbols = 256;
+    const size_t mask = 255;
+    std::vector<uint64_t> keys_{symbols};
+
+    std::vector<hft::FixedVector<LimitOrder, 512>> bids{256};
+    std::vector<hft::FixedVector<LimitOrder, 512>> asks{256};
     uint64_t next_match_id_{1000000};
     uint64_t next_order_ref_{500000};
 
 public:
     virtual ~MatchingEngine() = default;
 
+    explicit MatchingEngine(const std::vector<std::string>& symbols);
+
+    void insert(uint64_t key);
+    size_t find_sym(uint64_t key);
     void process_order(
         const hft::protocol::ouch42::EnterOrderMessage& order,
         MatchResult& out_result
