@@ -5,7 +5,7 @@
 #include "hft/ouch_42.hpp"
 #include "hft/fixed_vector.hpp"
 
-struct MatchResult{
+struct MatchResult {
     std::optional<hft::protocol::ouch42::OrderAcceptedMessage> accepted{};
     std::optional<hft::protocol::ouch42::OrderCancelledMessage> cancelled{};
     std::optional<hft::protocol::ouch42::OrderRejectedMessage> rejected{};
