@@ -2,6 +2,7 @@
 
 #include "hft/interfaces/matching_engine.hpp"
 #include "hft/fixed_vector.hpp"
+#include<optional>
 
 namespace exchange::matching {
 
@@ -24,8 +25,7 @@ public:
 
     void process_order(
         const hft::protocol::ouch42::EnterOrderMessage& order,
-        hft::protocol::ouch42::OrderAcceptedMessage& out_accept,
-        hft::protocol::ouch42::OrderExecutedMessage& out_exec
+        MatchResult& out_result
     ) override;
 };
 

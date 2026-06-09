@@ -1,6 +1,21 @@
 #pragma once
 
+#include <optional>
+
 #include "hft/ouch_42.hpp"
+#include "hft/fixed_vector.hpp"
+
+struct MatchResult{
+    std::optional<hft::protocol::ouch42::OrderAcceptedMessage> accepted{};
+    std::optional<hft::protocol::ouch42::OrderCancelledMessage> cancelled{};
+    hft::FixedVector<hft::protocol::ouch42::OrderExecutedMessage,64> executions{};
+
+    void clear() noexcept {
+        accepted.reset();
+        cancelled.reset();
+        executions.clear();
+    }
+};
 
 namespace hft {
 
@@ -10,8 +25,7 @@ public:
     
     virtual void process_order(
         const protocol::ouch42::EnterOrderMessage& order,
-        protocol::ouch42::OrderAcceptedMessage& out_accept,
-        protocol::ouch42::OrderExecutedMessage& out_exec
+        MatchResult& out_result
     ) = 0;
 };
 
