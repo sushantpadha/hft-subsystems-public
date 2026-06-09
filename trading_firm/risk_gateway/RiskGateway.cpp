@@ -5,6 +5,11 @@ namespace trading::risk {
 RiskGateway::RiskGateway(uint32_t max_shares, int64_t collar_bps, uint64_t max_msgs_per_ms)
     : max_shares_(max_shares), collar_bps_(collar_bps), max_msgs_per_ms_(max_msgs_per_ms) {}
 
+void write_reason(char* out_reject_reason, const std::string& message) {
+    for(size_t i{}; i < message.size(); i++) out_reject_reason[i] = message.at(i);
+    out_reject_reason[message.size()] = '\0';
+}
+
 bool RiskGateway::validate_order(
     const hft::protocol::ouch42::EnterOrderMessage& order,
     char* out_reject_reason
@@ -26,16 +31,36 @@ bool RiskGateway::validate_order(
     // Stretch (README §6.9): position & notional limits, global kill-switch,
     // duplicate-order detection, self-trade prevention.
 
-    (void)order;
-    (void)max_shares_;
-    (void)collar_bps_;
-    (void)max_msgs_per_ms_;
-    (void)last_window_ns_;
-    (void)count_;
-    (void)reference_price_;
+    if(hft::common::swap32(order.shares) > max_shares_) {
+        write_reason(out_reject_reason, "ERR_SIZE");
+        return false;
+    }
 
-    out_reject_reason[0] = '\0';
-    return true;  // accept-all placeholder — implement the checks above
+
+    int32_t order_price = hft::common::swap32(order.price);
+    int64_t reference_price = reference_price_.ticks;
+    int64_t band = reference_price * collar_bps_ / 10000;
+
+    if(reference_price != 0 &&
+        (order_price < reference_price - band 
+            || order_price > reference_price + band)) {
+        write_reason(out_reject_reason, "ERR_PRICE");
+        return false;
+    }
+
+    int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    
+    if(now_ns - last_window_ns_ > 1'000'000) {
+        last_window_ns_ = now_ns;
+        count_ = 1;
+    } else if(++count_ > max_msgs_per_ms_) {
+        write_reason(out_reject_reason, "ERR_RATE");
+        return false;
+    }
+
+    write_reason(out_reject_reason, "");
+    return true;
 }
 
 }  // namespace trading::risk
