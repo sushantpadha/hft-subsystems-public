@@ -39,9 +39,14 @@ struct BookUpdate {
     Quantity bid_size{};
     Price ask_price{};
     Quantity ask_size{};
-    VenueId venue_id{};   // which FeedHandler/venue published this
-    bool is_stale{false}; // K=3 contiguous sequences not yet seen since last gap
-    uint64_t recv_ns{0};  // nanosecond timestamp of packet receipt
+
+    Price last_trade_price{};
+    Quantity last_trade_qty{}; // >0 if E, else ==0
+    Side aggressor_side{}; // refers to incoming side if E else meaningless
+
+    VenueId venue_id{};
+    bool has_gap{false}; // sequence gap unrecovered (K=3 contiguous seqs not yet seen)
+    uint64_t recv_ns{0}; // hft::now()
 };
 
 struct ChildOrder {
