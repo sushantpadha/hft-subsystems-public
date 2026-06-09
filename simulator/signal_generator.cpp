@@ -28,7 +28,6 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
-#include <ranges>
 
 #include "hft/endian.hpp"
 #include "hft/itch_50.hpp"
@@ -312,45 +311,8 @@ static void inject_mean_reversion(VenueStream& vs_a, VenueStream& /*vs_b*/,
     // See the required sequence above and the event timeline in README
     // §Signal Event Designs §3b (REV, t=100–150 ms).
     // Key: the spike must be followed by liquidity refill, not by more aggression.
-
-    
-    auto sell_orders = vs_a.orders
-     | std::views::values
-     | std::views::filter([](const BookOrder& o) { return o.side == 'S'; });
-
-    if(sell_orders.empty()) throw std::runtime_error("No sell orders to sweep!");
-
-    // (b)
-    run_noise(vs_a, sym, 100.005, 100, rng);
-    
-    // lets just remove all sell orders and keep the last one
-    // even if it changes from 100.01 to 100.1, the ticks it goes up by is only 4.5
-
-    uint64_t max_price = std::ranges::max(sell_orders, {}, &BookOrder::price_ticks).price_ticks;
-    double max_price_d = max_price / 10000.0;
-
-    uint32_t qty_to_sweep = std::ranges::fold_left(
-        sell_orders
-        | std::views::filter([max_price](const BookOrder& o) { 
-            return o.price_ticks < max_price; })
-        | std::views::transform(&BookOrder::qty),
-        0U, std::plus<>()
-    );
-
-    // (c)
-    vs_a.aggressive('B', qty_to_sweep);
-
-    // (d)
-    std::this_thread::sleep_for(std::chrono::milliseconds(gap_ms));
-
-    if(!decoy) {
-        // (e)
-        for (int i = 0; i < 9; ++i) {
-            double price = 100.01 + i * 0.01;
-            if(price >= max_price_d) break;
-            vs_a.add_order('S', price, 5, sym);
-        }
-    }
+    static_cast<void>(vs_a); static_cast<void>(sym);
+    static_cast<void>(gap_ms); static_cast<void>(decoy); static_cast<void>(rng);
 }
 
 // ---------------------------------------------------------------------------
