@@ -21,11 +21,11 @@ void LimitOrderBook::execute_order(uint64_t order_id, hft::Quantity qty) {
     (void)qty;
 }
 
-hft::BboUpdate LimitOrderBook::get_bbo() const {
+hft::BookUpdate LimitOrderBook::get_bbo() const { //! BboUpdate → BookUpdate
     // TODO(group1): Return the current best bid / best ask (price + aggregate
     // size) for this book. The top of `bids` / `asks` is the BBO once the book
     // is correctly sorted.
-    hft::BboUpdate bbo{};
+    hft::BookUpdate bbo{}; //! BboUpdate → BookUpdate
     bbo.symbol = symbol_;
     (void)bids;
     (void)asks;
@@ -35,7 +35,7 @@ hft::BboUpdate LimitOrderBook::get_bbo() const {
 FeedHandler::FeedHandler(hft::IMarketDataSink& sink)
     : books_(std::make_unique<hft::FixedVector<LimitOrderBook, 16>>()), sink_(sink) {}
 
-void FeedHandler::handle_packet(const char* data, size_t len) {
+void FeedHandler::handle_packet(const char* data, size_t len, hft::VenueId venue_id) { //! added VenueId param
     // TODO(group1): Parse one MoldUDP-lite framed ITCH 5.0 datagram and update
     // the book (see README §1, subsystem 1).
     //
@@ -68,17 +68,23 @@ void FeedHandler::handle_packet(const char* data, size_t len) {
     //              For OrderExecutedMessage 'E': call execute_order(...).
     //              Use hft::common::load_be<uint32_t>(ptr) or swap32() to read fields.
     //
-    //   5. PUBLISH BBO: sink_.on_bbo_update(book.get_bbo());
+    //   5. PUBLISH BBO: sink_.on_book_update(book.get_bbo()); //! on_bbo_update → on_book_update
 
     (void)data;
     (void)len;
+    (void)venue_id; //! suppress unused warning until group1 implements routing
     (void)books_;
     (void)sink_;
 }
 
-const hft::BboUpdate& FeedHandler::get_bbo(const hft::Symbol& symbol) const {
-    // TODO(group1): Return a reference to the latest BBO for `symbol`. (Look it
-    // up among the per-symbol books in books_.)
+const hft::IVenueState* FeedHandler::get_venue_state(hft::VenueId) const {
+    // TODO(group1): Return the IVenueState for the given venue (LimitOrderBook
+    // should implement IVenueState so SE can pull depth during the callback).
+    return nullptr;
+}
+
+const hft::BookUpdate& FeedHandler::get_bbo(const hft::Symbol& symbol) const { //! BboUpdate → BookUpdate; internal helper
+    // TODO(group1): Return a reference to the latest BBO for `symbol`.
     (void)symbol;
     return empty_bbo_;
 }

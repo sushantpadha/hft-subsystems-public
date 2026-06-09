@@ -13,13 +13,13 @@ using namespace trading::risk;
 
 TEST(FeedHandlerTest, BasicBbo) {
     struct TestSink : public hft::IMarketDataSink {
-        hft::BboUpdate last_bbo;
-        void on_book_update(const hft::BookUpdate&) override {}
-        void on_bbo_update(const hft::BboUpdate& bbo) override { last_bbo = bbo; }
+        hft::BookUpdate last_bbo; //! was BboUpdate (renamed to BookUpdate)
+        //! capture in on_book_update; removed stale on_bbo_update
+        void on_book_update(const hft::BookUpdate& update) override { last_bbo = update; }
     } sink;
 
     FeedHandler handler(sink);
-    
+
     using namespace hft::protocol::itch50;
 
     AddOrderMessage msg{};
@@ -37,8 +37,8 @@ TEST(FeedHandlerTest, BasicBbo) {
 
     handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n);
 
-    EXPECT_EQ(sink.last_bbo.bid_price.ticks, 15000);
-    EXPECT_EQ(sink.last_bbo.bid_size.shares, 100);
+    EXPECT_EQ(sink.last_bbo.bid_price, 15000);   //! Price is int64_t directly
+    EXPECT_EQ(sink.last_bbo.bid_size,  100u);    //! Quantity is uint32_t directly
 }
 
 TEST(RiskGatewayTest, MaxOrderSize) {
@@ -108,9 +108,9 @@ TEST(RiskGatewayTest, AcceptsCleanOrder) {
 // bid size must drop to 60.
 TEST(FeedHandlerTest, ExecuteReducesBboSize) {
     struct TestSink : public hft::IMarketDataSink {
-        hft::BboUpdate last_bbo;
-        void on_book_update(const hft::BookUpdate&) override {}
-        void on_bbo_update(const hft::BboUpdate& bbo) override { last_bbo = bbo; }
+        hft::BookUpdate last_bbo; //! was BboUpdate
+        //! capture in on_book_update; removed stale on_bbo_update
+        void on_book_update(const hft::BookUpdate& update) override { last_bbo = update; }
     } sink;
 
     FeedHandler handler(sink);
@@ -145,7 +145,7 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n);
     }
 
-    EXPECT_EQ(sink.last_bbo.bid_size.shares, 60u);
+    EXPECT_EQ(sink.last_bbo.bid_size, 60u); //! Quantity is uint32_t directly
 }
 
 // Two packets with non-consecutive sequence numbers in the MoldUdpLiteHeader
