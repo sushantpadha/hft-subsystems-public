@@ -5,7 +5,48 @@
 #include<cstring>
 
 namespace exchange::matching {
+
+uint64_t symbol_int(const char* stock){
+    uint64_t key;
+    std::memcpy(&key,stock,8);
+    return key;
+}
+
+uint64_t mix(uint64_t k){
+    return (k * 0x9E3779B97F4A7C15ull) >> 32; 
+}
+
+auto key_val(const std::string& s){
+    char buff[8];
+    memset(buff,' ',8);
     
+    std::memcpy(buff,s.data(),std::min(s.size(),(size_t)8));
+    return mix(symbol_int(buff));
+}
+
+size_t MatchingEngine::find_sym(uint64_t key){
+    size_t pos = key & mask;
+    while(keys_[pos] != 0){
+        if(keys_[pos] == key) return pos; 
+        pos = (pos+1) & mask;
+    }
+
+    return -1;
+}
+
+void MatchingEngine::insert(uint64_t key){
+    size_t idx = key & mask;
+    while(keys_[idx] != 0) idx = (idx+1) & mask;
+
+    keys_[idx] = key;
+}
+
+MatchingEngine::MatchingEngine(const std::vector<std::string>& symbols){
+    for(auto& sym : symbols){
+        auto key = key_val(sym);
+        insert(key);
+    }
+}
 
 void MatchingEngine::process_order(
     const hft::protocol::ouch42::EnterOrderMessage& order,
@@ -38,6 +79,10 @@ void MatchingEngine::process_order(
 //     char buy_sell_indicator;
 // };
     out_result.clear();
+
+    auto curr_idx = find_sym(mix(symbol_int(order.stock)));
+    auto& bids_ = bids[curr_idx];
+    auto& asks_ = asks[curr_idx];
 
     uint32_t curr_price = hft::common::swap32(order.price);
     uint32_t curr_qty = hft::common::swap32(order.shares);

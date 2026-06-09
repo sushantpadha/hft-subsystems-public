@@ -8,6 +8,7 @@
 struct MatchResult{
     std::optional<hft::protocol::ouch42::OrderAcceptedMessage> accepted{};
     std::optional<hft::protocol::ouch42::OrderCancelledMessage> cancelled{};
+    std::optional<hft::protocol::ouch42::OrderRejectedMessage> rejected{};
     hft::FixedVector<hft::protocol::ouch42::OrderExecutedMessage,64> executions{};
 
     void clear() noexcept {
