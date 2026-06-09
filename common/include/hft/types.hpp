@@ -44,4 +44,17 @@ enum class VerdictKind : uint8_t {
     Reject,
 };
 
+// ! added by grp1
+struct VenueId {
+    uint8_t value{0};
+    friend bool operator==(const VenueId &, const VenueId &) = default;
+};
+
+// ! added by grp1
+struct OrderReferenceNumber
+{
+    uint64_t value{0};
+    friend bool operator==(const OrderReferenceNumber &, const OrderReferenceNumber &) = default;
+};
+
 }  // namespace hft

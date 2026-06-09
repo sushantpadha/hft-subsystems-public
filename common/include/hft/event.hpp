@@ -37,14 +37,15 @@ struct BookUpdate {
     Symbol symbol{};
 };
 
-struct BboUpdate {
+struct BboUpdate { // ! updated
     Symbol symbol{};
     Price bid_price{};
     Quantity bid_size{};
     Price ask_price{};
     Quantity ask_size{};
-
-    friend bool operator==(const BboUpdate&, const BboUpdate&) = default;
+    VenueId venue_id{};   // which FeedHandler/venue published this
+    bool is_stale{false}; // K=3 contiguous sequences not yet seen since last gap
+    uint64_t recv_ns{0};  // nanosecond timestamp of packet receipt
 };
 
 struct MarketSnapshot {
