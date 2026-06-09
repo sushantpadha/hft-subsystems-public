@@ -1,21 +1,18 @@
 #include "StrategyEngine.hpp"
-#include <iostream>
 
 namespace trading::strategy {
 
 StrategyEngine::StrategyEngine(hft::ISmartOrderRouter& sor) : sor_(sor) {}
 
-void StrategyEngine::on_book_update(const hft::BookUpdate& update) {
-    //! stub: buy 100 when ask has liquidity; merged from removed on_bbo_update
-    if (update.ask_size > 0) { //! was bbo.ask_size.shares (Quantity now uint32_t)
-        hft::ParentOrder parent{};
-        parent.symbol      = update.symbol;
-        parent.side        = hft::Side::Buy;
-        parent.qty         = 100;
-        parent.limit_price = update.ask_price;
+void StrategyEngine::add_strategy(hft::IStrategy* strategy) {
+    if (!strategies_.full()) {
+        strategies_.push_back(strategy);
+    }
+}
 
-        hft::FixedVector<hft::ChildOrder, 16> child_orders; //! was FixedVector<EnterOrderMessage,8> — wrong type
-        sor_.route_order(parent, child_orders);
+void StrategyEngine::on_book_update(const hft::BookUpdate& update) {
+    for (auto* strat : strategies_) {
+        strat->on_update(update, sor_);
     }
 }
 

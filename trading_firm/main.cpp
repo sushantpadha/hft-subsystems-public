@@ -42,6 +42,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "strategy/MomentumStrategy.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
@@ -224,8 +225,10 @@ int main(int argc, char** argv) {
     TcpVenueClient             venue{risk, exchange_ip, exchange_port};
     trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
-    trading::strategy::StrategyEngine strategy{sor};
-    trading::feed::FeedHandler        feed{strategy};
+    trading::strategy::StrategyEngine   strategy{sor};
+    trading::strategy::MomentumStrategy momentum;
+    strategy.add_strategy(&momentum);
+    trading::feed::FeedHandler          feed{strategy};
 
     // --- UDP receive loop ---
     hft::net::UdpReceiver receiver{static_cast<uint16_t>(signal_port)};

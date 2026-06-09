@@ -7,7 +7,9 @@ target_link_libraries(trading_firm_risk PUBLIC hft_common)
 add_library(trading_firm_sor STATIC sor/SmartOrderRouter.hpp sor/SmartOrderRouter.cpp)
 target_link_libraries(trading_firm_sor PUBLIC hft_common)
 
-add_library(trading_firm_strategy STATIC strategy/StrategyEngine.hpp strategy/StrategyEngine.cpp)
+add_library(trading_firm_strategy STATIC
+    strategy/StrategyEngine.hpp strategy/StrategyEngine.cpp
+    strategy/MomentumStrategy.hpp strategy/MomentumStrategy.cpp)
 target_link_libraries(trading_firm_strategy PUBLIC hft_common trading_firm_sor)
 
 add_executable(trading_firm_node main.cpp)
