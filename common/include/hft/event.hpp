@@ -35,10 +35,6 @@ struct ReplaceOrderEvent {
 
 struct BookUpdate {
     Symbol symbol{};
-};
-
-struct BboUpdate { // ! updated
-    Symbol symbol{};
     Price bid_price{};
     Quantity bid_size{};
     Price ask_price{};
@@ -48,8 +44,14 @@ struct BboUpdate { // ! updated
     uint64_t recv_ns{0};  // nanosecond timestamp of packet receipt
 };
 
-struct MarketSnapshot {
-    BboUpdate bbo;
+struct ChildOrder {
+    OrderId child_id{};
+    Symbol symbol{};
+    Side side{};
+    Price price{};
+    Quantity quantity{};
+    TimeInForce tif{};
+    VenueId venue_id{};
 };
 
 struct OrderRequest {
@@ -73,6 +75,16 @@ struct FillReport {
     Price avg_price{};
 };
 
+enum class SendStatus : uint8_t {
+    Sent,
+    QueueFull,
+    Disconnected,
+};
+
+struct SendResult {
+    SendStatus status{};
+};
+
 using MarketEvent = std::variant<
     AddOrderEvent,
     CancelOrderEvent,
@@ -86,7 +98,6 @@ using SystemEvent = std::variant<
     ExecuteOrderEvent,
     ReplaceOrderEvent,
     BookUpdate,
-    BboUpdate,
     OrderRequest,
     RiskVerdict,
     FillReport

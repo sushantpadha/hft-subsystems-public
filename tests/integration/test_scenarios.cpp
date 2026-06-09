@@ -25,10 +25,10 @@ using namespace hft::common;
 
 TEST(Scenario001, BasicMarketDataToBbo) {
     struct CaptureSink : public hft::IMarketDataSink {
-        bool         received{false};
-        hft::BboUpdate bbo{};
-        void on_book_update(const hft::BookUpdate&) override {}
-        void on_bbo_update(const hft::BboUpdate& b) override { bbo = b; received = true; }
+        bool            received{false};
+        hft::BookUpdate bbo{}; //! was BboUpdate (renamed to BookUpdate)
+        //! capture in on_book_update; removed stale on_bbo_update
+        void on_book_update(const hft::BookUpdate& b) override { bbo = b; received = true; }
     } sink;
 
     // Build a well-formed AddOrder packet using the provided codec.
@@ -52,9 +52,9 @@ TEST(Scenario001, BasicMarketDataToBbo) {
     ASSERT_TRUE(sink.received)
         << "FeedHandler did not call sink.on_bbo_update — implement handle_packet, "
            "add_order, and get_bbo (Group 1).";
-    EXPECT_EQ(sink.bbo.bid_price.ticks, 1000100)
+    EXPECT_EQ(sink.bbo.bid_price, 1000100) //! Price is int64_t directly
         << "BBO bid price incorrect — check that add_order stores the price in ticks.";
-    EXPECT_EQ(sink.bbo.bid_size.shares, 100u)
+    EXPECT_EQ(sink.bbo.bid_size, 100u) //! Quantity is uint32_t directly
         << "BBO bid size incorrect — check that add_order stores the quantity.";
 }
 
