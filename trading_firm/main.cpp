@@ -125,8 +125,8 @@ struct TcpVenueClient : public hft::IVenueClient {
         msg.cross_type         = 'N';
         msg.customer_type      = 'N';
 
-        char reject_reason{};
-        if (!risk_.validate_order(msg, &reject_reason)) {
+        char reject_reason[16];
+        if (!risk_.validate_order(msg, reject_reason)) {
             std::cerr << "[venue_client] Risk REJECTED order (reason="
                       << reject_reason << ")\n";
             return {hft::SendStatus::QueueFull};

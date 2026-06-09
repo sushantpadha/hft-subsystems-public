@@ -6,11 +6,8 @@ RiskGateway::RiskGateway(uint32_t max_shares, int64_t collar_bps, uint64_t max_m
     : max_shares_(max_shares), collar_bps_(collar_bps), max_msgs_per_ms_(max_msgs_per_ms) {}
 
 void write_reason(char* out_reject_reason, const std::string& message) {
-    // looking at caller, may need to be changed
-    // for(size_t i{}; i < message.size(); i++) out_reject_reason[i] = message.at(i);
-    // out_reject_reason[message.size()] = '\0';
-
-    *out_reject_reason = message[4];
+    for(size_t i{}; i < message.size(); i++) out_reject_reason[i] = message.at(i);
+    out_reject_reason[message.size()] = '\0';
 }
 
 bool RiskGateway::validate_order(
@@ -62,6 +59,7 @@ bool RiskGateway::validate_order(
         return false;
     }
 
+    write_reason(out_reject_reason, "");
     return true;
 }
 
