@@ -20,4 +20,6 @@ struct VenueDetails {
     IVenueClient* client{};   // non-owning; caller owns the concrete object
 };
 
+
+
 }  // namespace hft

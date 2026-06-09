@@ -54,6 +54,14 @@ struct ChildOrder {
     VenueId venue_id{};
 };
 
+struct CancelOrder{
+    OrderId cancel_order{};
+    OrderId order_id{};
+    VenueId venue_id{};
+};
+
+
+
 struct OrderRequest {
     OrderId client_order_id{};
     Symbol symbol{};

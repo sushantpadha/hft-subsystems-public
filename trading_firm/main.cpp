@@ -125,8 +125,8 @@ struct TcpVenueClient : public hft::IVenueClient {
         msg.cross_type         = 'N';
         msg.customer_type      = 'N';
 
-        char reject_reason[16];
-        if (!risk_.validate_order(msg, reject_reason)) {
+        char reject_reason{};
+        if (!risk_.validate_order(msg, &reject_reason)) {
             std::cerr << "[venue_client] Risk REJECTED order (reason="
                       << reject_reason << ")\n";
             return {hft::SendStatus::QueueFull};
@@ -218,11 +218,17 @@ int main(int argc, char** argv) {
     std::cout << "[trading_firm_node] ITCH UDP listen :" << signal_port << "\n"
               << "[trading_firm_node] OUCH TCP -> "
               << exchange_ip << ":" << exchange_port << "\n";
-
+    hft::FixedVector<hft::VenueDetails, 8> venue_clients;
+   
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
     TcpVenueClient             venue{risk, exchange_ip, exchange_port};
-    trading::sor::SmartOrderRouter sor;
+    venue_clients[0].client = &venue;
+    venue_clients[0].id = 1;
+    venue_clients[0].name="Tcp venue client";
+    venue_clients[0].port = signal_port;
+    venue_clients[0].ip = exchange_ip.c_str();
+    trading::sor::SmartOrderRouter sor{venue_clients};
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine strategy{sor};
     trading::feed::FeedHandler        feed{strategy};
