@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
     trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine   strategy{sor};
-    trading::strategy::MomentumStrategy momentum;
+    trading::strategy::MomentumStrategy momentum{strategy.ctx()};
     strategy.add_strategy(&momentum);
     trading::feed::FeedHandler          feed{strategy};
 

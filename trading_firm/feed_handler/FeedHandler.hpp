@@ -22,12 +22,10 @@ public:
   hft::VenueId venue_id() const override;
   bool is_stale() const override;
   const hft::BookUpdate &bbo(const hft::Symbol &symbol) const override;
-  uint32_t depth_qty(const hft::Symbol &symbol, hft::Side side,
-                     int level) const override;
-
-  const hft::BookUpdate &get_bbo(const hft::Symbol &symbol) const {
-    return bbo(symbol);
-  }
+  hft::Quantity depth_qty(const hft::Symbol &symbol, hft::Side side,
+                          int level) const override;
+  hft::Price depth_price(const hft::Symbol &symbol, hft::Side side,
+                         int level) const override;
 
 private:
   class Impl;

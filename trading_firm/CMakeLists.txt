@@ -8,8 +8,10 @@ add_library(trading_firm_sor STATIC sor/SmartOrderRouter.hpp sor/SmartOrderRoute
 target_link_libraries(trading_firm_sor PUBLIC hft_common)
 
 add_library(trading_firm_strategy STATIC
+    strategy/SEContext.hpp
     strategy/StrategyEngine.hpp strategy/StrategyEngine.cpp
-    strategy/MomentumStrategy.hpp strategy/MomentumStrategy.cpp)
+    strategy/MomentumStrategy.hpp strategy/MomentumStrategy.cpp
+    strategy/strategies/MeanReversion.hpp strategy/strategies/MeanReversion.cpp)
 target_link_libraries(trading_firm_strategy PUBLIC hft_common trading_firm_sor)
 
 add_executable(trading_firm_node main.cpp)

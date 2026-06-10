@@ -2,74 +2,143 @@
 
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/rolling_buffer.hpp"
+#include "hft/symbol.hpp"
 #include "hft/timestamp.hpp"
 #include "hft/values.hpp"
 #include <array>
-#include <cassert>
 #include <span>
 
-namespace trading::strategy
-{
+namespace trading::strategy {
+
 using hft::BookUpdate, hft::IVenueState;
-using hft::Price;
-using hft::RollingBuffer;
-static constexpr size_t MAX_VENUES = hft::MAX_VENUES;
+using hft::Price, hft::Quantity, hft::Side, hft::SymbolId;
+using hft::RollingBuffer, hft::SymbolTable;
+using hft::INVALID_SYMBOL_ID;
+
+static constexpr size_t MAX_VENUES  = hft::MAX_VENUES;
+static constexpr size_t MAX_SYMBOLS = hft::MAX_SYMBOLS;
+static constexpr size_t MAX_BOOKS   = hft::MAX_BOOKS;
 
 struct SEContext {
-    // ! constants ----------------------------
-    static constexpr int      WINDOW_1             = 16;
-    static constexpr int      WINDOW_2             = 32;
-    static constexpr int      ACTIVE_CNT_THRESHOLD = 5;         // consecutive fresh updates to be active
-    static constexpr uint64_t ACTIVE_NS_THRESHOLD  = 1'000'000; // 1ms ; freshness threshold of venue
+    // -- constants ----------------------------------------------------
+    // powers of 2 required by RollingBuffer
+    // all stored values are double-tick (bid+ask), so avg/stddev are also double-tick
+    // strategies compare double-tick diff against double-tick threshold so no extra factor needed
+    static constexpr int      WINDOW_FAST          = 4;
+    static constexpr int      WINDOW_SLOW          = 16;
+    static constexpr int      ACTIVE_CNT_THRESHOLD = 5;
+    static constexpr uint64_t ACTIVE_NS_THRESHOLD  = 1'000'000; // 1 ms
+    static constexpr double   IMBALANCE_THRESHOLD  = 0.70;
+    static constexpr int      DEPTH_LEVELS         = 3;
 
-    // ! state -------------------------------
-    // ! make these atomic?
-    std::array<BookUpdate,         MAX_VENUES> updates{};
+    // -- per-venue ----------------------------------------------------
     std::array<const IVenueState*, MAX_VENUES> states{};
     std::array<uint8_t,            MAX_VENUES> active_count{};
 
-    std::array<RollingBuffer<Price, WINDOW_1>, MAX_VENUES> roll_1{};
-    std::array<RollingBuffer<Price, WINDOW_2>, MAX_VENUES> roll_2{};
+    // -- per-(venue, symbol), flat index via book_index(vid, sid) -----
+    std::array<BookUpdate,                           MAX_BOOKS> updates{};
+    std::array<RollingBuffer<Price, WINDOW_FAST>,    MAX_BOOKS> roll_fast{};
+    std::array<RollingBuffer<Price, WINDOW_SLOW>,    MAX_BOOKS> roll_slow{};
+    std::array<RollingBuffer<Price, WINDOW_SLOW>,    MAX_BOOKS> flow_buf{};  // signed: +buy, -sell
+    std::array<int,                                  MAX_BOOKS> persistence{};  // consecutive ticks above IMBALANCE_THRESHOLD
 
-    // ! helpers -----------------------------
-    static bool isFresh(const BookUpdate& update) {
-        return !update.has_gap && hft::is_fresh(update.recv_ns, ACTIVE_NS_THRESHOLD);
+    // -- symbol intern table ------------------------------------------
+    SymbolTable syms{};
+
+    // -- helpers ------------------------------------------------------
+    static bool isFresh(const BookUpdate &u) noexcept {
+        return !u.has_gap && u.recv_ns != 0 &&
+               hft::is_fresh(u.recv_ns, ACTIVE_NS_THRESHOLD);
     }
 
-    bool isActive(size_t venue_id) const { return active_count[venue_id] >= ACTIVE_CNT_THRESHOLD; }
+    bool isActive(size_t vid) const noexcept {
+        return active_count[vid] >= ACTIVE_CNT_THRESHOLD;
+    }
 
-    // ! public methods ----------------------
+    // -- metric accessors (call only after isActive + roll_slow.full) --
+    // ! double the real value to not lose precision
+    Price mid(uint32_t idx) const noexcept {
+        return updates[idx].bid_price + updates[idx].ask_price;
+    }
+
+    Price fast_ma(uint32_t idx) const noexcept { return roll_fast[idx].avg(); }
+    Price slow_ma(uint32_t idx) const noexcept { return roll_slow[idx].avg(); }
+    Price mid_stddev(uint32_t idx) const noexcept { return roll_slow[idx].stddev(); }
+
+    // rolling sum of signed aggressor flow over WINDOW_SLOW ticks.
+    Price signed_flow(uint32_t idx) const noexcept { return flow_buf[idx].sum(); }
+
+    // top-DEPTH_LEVELS bid/(bid+ask) ratio. Returns 0.5 if no depth.
+    double imbalance(uint32_t idx) const noexcept {
+        const IVenueState *vs = states[updates[idx].venue_id];
+        if (!vs) return 0.5;
+        const auto &sym = updates[idx].symbol;
+        double bid_vol = 0, ask_vol = 0;
+        for (int lv = 0; lv < DEPTH_LEVELS; ++lv) {
+            bid_vol += vs->depth_qty(sym, Side::Buy,  lv);
+            ask_vol += vs->depth_qty(sym, Side::Sell, lv);
+        }
+        const double total = bid_vol + ask_vol;
+        return total > 0.0 ? bid_vol / total : 0.5;
+    }
+
+    int persistence_count(uint32_t idx) const noexcept { return persistence[idx]; }
+
+    // -- lifecycle ----------------------------------------------------
     SEContext() = default;
 
-    void init(std::span<const IVenueState*> venue_states) {
+    void init(std::span<const IVenueState *> venue_states) {
         active_count.fill(0);
         states.fill(nullptr);
-        for (const auto* s : venue_states) {
+        for (const auto *s : venue_states) {
+            if (!s) continue;
             const auto vid = s->venue_id();
-            if (s && vid < MAX_VENUES)
+            if (vid < MAX_VENUES)
                 states[vid] = s;
         }
     }
 
-    void update(const BookUpdate& upd) {
+    void update(const BookUpdate &upd) {
         const auto vid = upd.venue_id;
-        updates[vid] = upd; // ! always update, even if inactive
-        assert(vid < MAX_VENUES);
+        if (vid >= MAX_VENUES) return;
 
-        // ! update depending on staleness of upd
+        const SymbolId sid = syms.intern(upd.symbol);
+        if (sid == INVALID_SYMBOL_ID) return;
+
+        const uint32_t idx = hft::book_index(static_cast<uint8_t>(vid), static_cast<uint16_t>(sid));
+
+        updates[idx] = upd;
+
         if (!isFresh(upd)) {
             active_count[vid] = 0;
             return;
         }
 
-        active_count[vid] += (active_count[vid] < ACTIVE_CNT_THRESHOLD);
+        if (active_count[vid] < ACTIVE_CNT_THRESHOLD)
+            ++active_count[vid];
 
         if (!isActive(vid)) return;
 
-        const Price mid = (upd.ask_price + upd.bid_price) / 2;
+        const Price m = mid(idx);
+        roll_fast[idx].update(m);
+        roll_slow[idx].update(m);
 
-        roll_1[vid].update(mid);
-        roll_2[vid].update(mid);
+        // signed aggressive flow
+        if (upd.last_trade_qty > 0) {
+            const Price sq = (upd.aggressor_side == Side::Buy)
+                           ? Price(upd.last_trade_qty)
+                           : -Price(upd.last_trade_qty);
+            flow_buf[idx].update(sq);
+        }
+
+        // depth imbalance persistence counter
+        const IVenueState *vs = states[vid];
+        if (vs) {
+            if (imbalance(idx) > IMBALANCE_THRESHOLD)
+                ++persistence[idx];
+            else
+                persistence[idx] = 0;
+        }
     }
 };
 

@@ -4,6 +4,7 @@
 #include "hft/fixed_vector.hpp"
 #include "hft/protocol/itch_codec.hpp"
 #include "hft/protocol/sequence.hpp"
+#include "hft/timestamp.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -40,6 +41,12 @@ bool add(Book &book, hft::Side side, hft::OrderId id, hft::Price price,
   return qty != 0 && book.orders.push_back(Order{id, side, price, qty});
 }
 
+const Order *find_order(const Book &book, hft::OrderId id) {
+  for (const auto &o : book.orders)
+    if (o.id == id) return &o;
+  return nullptr;
+}
+
 bool reduce(Book &book, hft::OrderId id, hft::Quantity qty) {
   for (std::size_t i = 0; i < book.orders.size(); ++i) {
     Order &order = book.orders[i];
@@ -71,9 +78,34 @@ hft::BookUpdate quote(const Book &book) {
   return out;
 }
 
-uint32_t top_qty(const Book &book, hft::Side side) {
-  hft::BookUpdate q = quote(book);
-  return side == hft::Side::Buy ? q.bid_size : q.ask_size;
+// Nth price level (0=top) bids descending, asks ascending
+// ! terrible naive impl :forgive me:
+std::pair<hft::Price, hft::Quantity> depth_at(const Book &book, hft::Side side,
+                                               int level) noexcept {
+  hft::FixedVector<hft::Price, 64> prices;
+  for (const auto &o : book.orders) {
+    if (o.side != side || o.qty == 0) continue;
+    bool seen = false;
+    for (size_t i = 0; i < prices.size(); ++i)
+      if (prices[i] == o.price) { seen = true; break; }
+    if (!seen && !prices.full()) prices.push_back(o.price);
+  }
+  for (size_t i = 1; i < prices.size(); ++i) {
+    hft::Price key = prices[i];
+    int j = (int)i - 1;
+    const bool asc = (side == hft::Side::Sell);
+    while (j >= 0 && (asc ? prices[j] > key : prices[j] < key)) {
+      prices[j + 1] = prices[j];
+      --j;
+    }
+    prices[j + 1] = key;
+  }
+  if (level < 0 || (size_t)level >= prices.size()) return {hft::Price{}, 0u};
+  const hft::Price target = prices[level];
+  hft::Quantity total = 0;
+  for (const auto &o : book.orders)
+    if (o.side == side && o.price == target) total += o.qty;
+  return {target, total};
 }
 
 } // namespace
@@ -148,42 +180,55 @@ void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue
   if (!decoded.ok()) return;
 
   Book *changed = nullptr;
+  hft::Price    flow_price{};
+  hft::Quantity flow_qty{0};
+  hft::Side     flow_aggressor{hft::Side::Buy};
+
   std::visit([&](const auto &msg) {
     using Msg = std::decay_t<decltype(msg)>;
     if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
       Book *book = impl_->get(symbol_from(msg.stock));
-      if (book == nullptr) {
-        impl_->mark_stale();
-        return;
-      }
+      if (book == nullptr) { impl_->mark_stale(); return; }
       const hft::Side side = msg.buy_sell_indicator == 'B' ? hft::Side::Buy
                                                            : hft::Side::Sell;
-      const bool ok = add(*book, side, hft::common::swap64(msg.order_reference_number),
+      const bool ok = add(*book, side,
+                          hft::common::swap64(msg.order_reference_number),
                           hft::common::swap32(msg.price),
                           hft::common::swap32(msg.shares));
       if (!ok) impl_->mark_stale();
       changed = book;
     } else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
-      const auto id = hft::common::swap64(msg.order_reference_number);
+      const auto id  = hft::common::swap64(msg.order_reference_number);
       const auto qty = hft::common::swap32(msg.executed_shares);
-      for (auto &book : impl_->books) if (reduce(book, id, qty)) {
+      for (auto &book : impl_->books) {
+        const Order *o = find_order(book, id);
+        if (!o) continue;
+        flow_price     = o->price;
+        flow_qty       = qty;
+        // aggressor is the side that crossed the spread (opposite of resting)
+        flow_aggressor = (o->side == hft::Side::Buy) ? hft::Side::Sell
+                                                      : hft::Side::Buy;
+        reduce(book, id, qty);
         changed = &book;
         break;
       }
     } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
-      const auto id = hft::common::swap64(msg.order_reference_number);
+      const auto id  = hft::common::swap64(msg.order_reference_number);
       const auto qty = hft::common::swap32(msg.canceled_shares);
-      for (auto &book : impl_->books) if (reduce(book, id, qty)) {
-        changed = &book;
-        break;
-      }
+      for (auto &book : impl_->books)
+        if (reduce(book, id, qty)) { changed = &book; break; }
     }
   }, decoded.value());
 
   if (changed == nullptr) return;
-  hft::BookUpdate update = quote(*changed);
-  update.venue_id = impl_->venue_id;
-  update.is_stale = impl_->stale;
+  hft::BookUpdate update  = quote(*changed);
+  update.venue_id         = impl_->venue_id;
+  update.has_gap          = impl_->stale;
+  update.recv_ns          = hft::now();
+  update.last_trade_price = flow_price;
+  update.last_trade_qty   = flow_qty;
+  if (flow_qty > 0)
+    update.aggressor_side = flow_aggressor;
   impl_->cache(update);
   impl_->sink.on_book_update(update);
 }
@@ -200,10 +245,16 @@ const hft::BookUpdate &FeedHandler::bbo(const hft::Symbol &symbol) const {
   return impl_->empty;
 }
 
-uint32_t FeedHandler::depth_qty(const hft::Symbol &symbol, hft::Side side,
-                                int level) const {
+hft::Quantity FeedHandler::depth_qty(const hft::Symbol &symbol, hft::Side side,
+                                     int level) const {
   const Book *book = impl_->find(symbol);
-  return book == nullptr || level != 0 ? 0 : top_qty(*book, side);
+  return book ? depth_at(*book, side, level).second : 0u;
+}
+
+hft::Price FeedHandler::depth_price(const hft::Symbol &symbol, hft::Side side,
+                                    int level) const {
+  const Book *book = impl_->find(symbol);
+  return book ? depth_at(*book, side, level).first : hft::Price{};
 }
 
 } // namespace trading::feed
