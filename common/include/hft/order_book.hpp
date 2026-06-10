@@ -17,6 +17,16 @@ public:
         else add_order_(asks_, side, order_id, price, qty);
     }
 
+    void cancel_order(OrderId order_id) override {
+        auto it = orders_.find(order_id);
+        if (it == orders_.end()) return;
+        auto node_handle = it->second;
+        OrderNode* node = pool.deref(node_handle);
+        if (node->side == Side::Buy) cancel_order_(bids_, node, node_handle);
+        else cancel_order_(asks_, node, node_handle);
+        orders_.erase(it);
+    }
+
 private:
     struct OrderNode { // price level doubly linked list
         OrderId order_id{};
@@ -58,6 +68,26 @@ private:
         }
         level.qty += qty;
         orders_[order_id] = new_node;
+    }
+
+    template <typename T>
+    void cancel_order_(T& tree, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle) {
+        auto it2 = tree.find(node->price);
+        if (it2 == tree.end()) return;
+        PriceLevel& level = it2->second;
+        if (node->prev.valid()) {
+            pool.deref(node->prev)->next = node->next;
+        } else {
+            level.head = node->next;
+        }
+        if (node->next.valid()) {
+            pool.deref(node->next)->prev = node->prev;
+        } else {
+            level.tail = node->prev;
+        }
+        level.qty -= node->qty;
+        pool.release(node_handle);
+        if (!level.head.valid()) tree.erase(it2);
     }
 };
 
