@@ -42,6 +42,20 @@ public:
         else return execute_order_(asks_, order_id, qty, Side::Buy, node, node_handle, it);
     }
 
+    bool replace_order(OrderId old_order_id, OrderId new_order_id, Price new_price, Quantity new_qty) override {
+        auto it = orders_.find(old_order_id);
+        if (it == orders_.end()) return false;
+        if (new_order_id != old_order_id && orders_.contains(new_order_id)) return false;
+        auto node_handle = it->second;
+        OrderNode* node = pool.deref(node_handle);
+        Side side = node->side;
+        orders_.erase(it);
+        bool flag =  (node->side == Side::Buy) ? cancel_order_(bids_, node, node_handle)
+                                                : cancel_order_(asks_, node, node_handle);
+        if (!flag) return false;
+        return add_order(side, new_order_id, new_price, new_qty);
+    }
+
 private:
     struct OrderNode { // price level doubly linked list
         OrderId order_id{};
