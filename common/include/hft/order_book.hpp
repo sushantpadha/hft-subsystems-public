@@ -33,6 +33,15 @@ public:
         else return cancel_order_(asks_, node, node_handle);
     }
 
+    ExecutionFill execute_order(OrderId order_id, Quantity qty) override {
+        auto it = orders_.find(order_id);
+        if (it == orders_.end()) return ExecutionFill{};
+        auto node_handle = it->second;
+        OrderNode* node = pool.deref(node_handle);
+        if (node->side == Side::Buy) return execute_order_(bids_, order_id, qty, Side::Sell, node, node_handle, it);
+        else return execute_order_(asks_, order_id, qty, Side::Buy, node, node_handle, it);
+    }
+
 private:
     struct OrderNode { // price level doubly linked list
         OrderId order_id{};
@@ -96,6 +105,22 @@ private:
         pool.release(node_handle);
         if (!level.head.valid()) tree.erase(it);
         return true;
+    }
+
+    template <typename T, typename I>
+    ExecutionFill execute_order_(T& tree, OrderId order_id, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
+        auto it = tree.find(node->price);
+        if (it == tree.end()) return ExecutionFill{};
+        PriceLevel& level = it->second;
+        Quantity exec = std::min(node->qty, qty);
+        level.qty -= exec;
+        node->qty -= exec;
+        ExecutionFill res{level.price, exec, aggr};
+        if (node->qty == 0) {
+            cancel_order_(tree, node, node_handle);
+            orders_.erase(order_iter);
+        }
+        return res;
     }
 };
 
