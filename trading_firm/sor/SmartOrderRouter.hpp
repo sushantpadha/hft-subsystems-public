@@ -25,6 +25,18 @@ public:
         const hft::ParentOrder& parent,
         hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8>& out_child_orders
     ) override;
+
+    void on_order_accepted(
+        const hft::protocol::ouch42::OrderAcceptedMessage& msg
+    ) override;
+
+    void on_order_executed(
+        const hft::protocol::ouch42::OrderExecutedMessage& msg
+    ) override;
+
+    void on_order_cancelled(
+        const hft::protocol::ouch42::OrderCancelledMessage& msg
+    ) override;
 };
 
 }  // namespace trading::sor

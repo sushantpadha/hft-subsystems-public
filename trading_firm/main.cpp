@@ -224,8 +224,8 @@ int main(int argc, char** argv) {
 
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
-    // trading::exec_listener::ExecutionReportRouter exec_report_router;
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port};
+    trading::exec_listener::ExecutionReportRouter exec_report_router;
+    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
     trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine strategy{sor};

@@ -1,3 +1,5 @@
+#pragma once
+
 #include "hft/ouch_42.hpp"
 
 namespace hft {
