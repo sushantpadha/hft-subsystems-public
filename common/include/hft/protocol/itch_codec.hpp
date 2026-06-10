@@ -97,24 +97,20 @@ inline Result<OrderCancelMessage> decode_cancel(std::span<const std::byte> body)
 }
 
 // ── per-type encode (struct → body bytes) ────────────────────────────────────
+template <typename T>
+concept OrderMessage = std::is_same_v<T, AddOrderMessage>
+                        || std::is_same_v<T, OrderExecutedMessage>
+                        || std::is_same_v<T, OrderCancelMessage>
+                        || std::is_same_v<T, OrderExecutedWithPriceMessage>
+                        || std::is_same_v<T, OrderReplaceMessage>;
 
-inline size_t encode_add_order(const AddOrderMessage& msg, std::span<std::byte> out) {
+template<OrderMessage T>
+inline size_t encode_order(const T& msg, std::span<std::byte> out) {
     if (out.size() < sizeof(msg)) return 0;
     std::memcpy(out.data(), &msg, sizeof(msg));
     return sizeof(msg);
 }
 
-inline size_t encode_executed(const OrderExecutedMessage& msg, std::span<std::byte> out) {
-    if (out.size() < sizeof(msg)) return 0;
-    std::memcpy(out.data(), &msg, sizeof(msg));
-    return sizeof(msg);
-}
-
-inline size_t encode_cancel(const OrderCancelMessage& msg, std::span<std::byte> out) {
-    if (out.size() < sizeof(msg)) return 0;
-    std::memcpy(out.data(), &msg, sizeof(msg));
-    return sizeof(msg);
-}
 
 // ── dispatch variant ─────────────────────────────────────────────────────────
 

@@ -5,11 +5,15 @@
 
 namespace hft {
 
-// SE holds a list of these; injects VenueState + SOR via on_update args
+// SE holds a list of these; must inject router! and optionally context!
 class IStrategy {
 public:
     virtual ~IStrategy() = default;
-    virtual void on_update(const BookUpdate &, ISmartOrderRouter &) = 0;
+
+    // ! call at startup
+    virtual void set_router(ISmartOrderRouter *router) = 0;
+
+    virtual void on_update(const BookUpdate &) = 0;
 };
 
 }  // namespace hft
