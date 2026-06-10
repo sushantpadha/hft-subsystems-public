@@ -24,15 +24,23 @@ public:
     ~MarketDataPublisher();
 
     void publish_add_order(const hft::protocol::itch50::AddOrderMessage& msg) {
-        publish_order('A', msg, hft::protocol::itch50::encode_add_order);
+        publish_order('A', msg);
     }
 
     void publish_execution(const hft::protocol::itch50::OrderExecutedMessage& msg) {
-        publish_order('E', msg, hft::protocol::itch50::encode_executed);
+        publish_order('E', msg);
     }
 
     void publish_cancellation(const hft::protocol::itch50::OrderCancelMessage& msg) {
-        publish_order('C', msg, hft::protocol::itch50::encode_cancel);
+        publish_order('D', msg);
+    }
+
+    void publish_execution_with_price(const hft::protocol::itch50::OrderExecutedWithPriceMessage& msg) {
+        publish_order('C', msg);
+    }
+
+    void publish_replace(const hft::protocol::itch50::OrderReplaceMessage& msg) {
+        publish_order('U', msg);
     }
     // void publish_add_order(const hft::protocol::itch50::AddOrderMessage& msg);
     // void publish_execution(const hft::protocol::itch50::OrderExecutedMessage& msg);
