@@ -6,7 +6,7 @@
 
 namespace trading::sor {
 
-class SmartOrderRouter : public hft::ISmartOrderRouter {
+class SmartOrderRouter : public hft::ISmartOrderRouter, public hft::IExecutionListener {
 private:
     hft::FixedVector<hft::IVenueClient*, 8> venues_;
     uint64_t next_token_id_{100000};
