@@ -28,7 +28,7 @@ public:
         if (it == orders_.end()) return false;
         auto node_handle = it->second;
         OrderNode* node = pool.deref(node_handle);
-        orders.erase(it);
+        orders_.erase(it);
         if (node->side == Side::Buy) return cancel_order_(bids_, node, node_handle);
         else return cancel_order_(asks_, node, node_handle);
     }
