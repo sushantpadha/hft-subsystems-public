@@ -103,13 +103,12 @@ struct TcpVenueClient : public hft::IVenueClient {
             return {hft::SendStatus::Disconnected};
 
         CancelOrderMessage msg{};
-        msg.message_type = 'O';
 
         // Build 14-char token from child_id (format into a larger scratch buffer
         // then copy, because the %llu format can be wider than 14 chars).
         char token_buf[24];
         std::snprintf(token_buf, sizeof(token_buf), "%014llu",
-                      static_cast<unsigned long long>(order.order_id));
+                      static_cast<unsigned long long>(order.cancel_order));
         std::memcpy(msg.user_order_token, token_buf, 14);
         msg.message_type ='X';
         msg.shares = order.shares;
