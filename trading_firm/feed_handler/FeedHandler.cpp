@@ -1,3 +1,21 @@
+// TODO (multi-venue refactor):
+// 1. Define VenueSlot : public hft::IVenueState (see FeedHandler.hpp for field list).
+//    Implement all IVenueState methods:
+//      add_order    — intern symbol via shared SymbolTable; push Order; register in
+//                     order lookup table {SymbolId, Side, Price}; recompute BBO.
+//      execute_order — lookup OrderId → capture FlowInfo BEFORE reduce; recompute BBO.
+//      cancel_order  — lookup OrderId → reduce; recompute BBO.
+//      set_stale     — set/clear stale flag.
+//      build_update  — compute BBO, stamp venue_id/has_gap/recv_ns/flow; return BookUpdate.
+//      lookup_symbol — delegate to shared SymbolTable (read-only).
+//      depth_qty/depth_price — walk Book for Nth price level.
+// 2. Replace Impl's flat fields with FixedVector<VenueSlot, MAX_VENUES>.
+//    Add get_or_create_slot(VenueId) → VenueSlot* helper.
+//    Impl owns one SymbolTable; passes ref to each VenueSlot at creation.
+// 3. handle_packet: get_or_create_slot → seq check → set_stale →
+//    dispatch ITCH → sink.on_book_update(slot->build_update(sym, hft::now(), flow)).
+// 4. get_venue_state: find active slot by id, return &slot (or nullptr).
+
 #include "FeedHandler.hpp"
 
 #include "hft/endian.hpp"
@@ -5,6 +23,7 @@
 #include "hft/protocol/itch_codec.hpp"
 #include "hft/protocol/sequence.hpp"
 #include "hft/timestamp.hpp"
+#include "hft/interfaces/order_book.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -14,247 +33,135 @@
 #include <variant>
 
 namespace trading::feed {
-namespace itch = hft::protocol::itch50;
 
-namespace {
+// ---- VenueSlot ----------------------------------------------------------
 
-struct Order {
-  hft::OrderId id{};
-  hft::Side side{};
-  hft::Price price{};
-  hft::Quantity qty{};
-};
+VenueId VenueSlot::venue_id() const noexcept { return id_; }
+bool VenueSlot::is_stale() const noexcept { return stale_; }
+SymbolId VenueSlot::lookup_symbol(const Symbol &sym) const noexcept { return symtab_.lookup(sym); }
+void VenueSlot::set_stale(bool s) { stale_ = s; }
 
-struct Book {
-  hft::Symbol symbol{};
-  hft::FixedVector<Order, 4096> orders{};
-};
+BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
+                                   const ExecutionFill &ei) const {
+    const SymbolId sid = symtab_.lookup(sym);
+    hft::BBO bbo{};
+    // get_bbo() is non-const on IOrderBook — requires const_castExecutionFill
+    if (sid != hft::INVALID_SYMBOL_ID && (std::size_t)sid < books_.size())
+        bbo = const_cast<SomeBook<1024> &>(books_[sid]).get_bbo();
 
-hft::Symbol symbol_from(const char raw[8]) {
-  hft::Symbol out{};
-  std::memcpy(out.data(), raw, out.size());
-  return out;
+    BookUpdate u{};
+    u.symbol    = sym;
+    u.bid_price = bbo.bid_price;  u.bid_size = bbo.bid_size;
+    u.ask_price = bbo.ask_price;  u.ask_size = bbo.ask_size;
+    u.venue_id  = id_;
+    u.has_gap   = stale_;
+    u.recv_ns   = recv_ns;
+    if (ei.valid) {
+        u.last_trade_price = ei.price;
+        u.last_trade_qty   = ei.qty;
+        u.aggressor_side   = ei.aggressor;
+    } else {
+        u.last_trade_qty = 0; // indicate no trade (add/cancel/replace)
+    }
+    return u;
 }
 
-bool add(Book &book, hft::Side side, hft::OrderId id, hft::Price price,
-         hft::Quantity qty) {
-  return qty != 0 && book.orders.push_back(Order{id, side, price, qty});
+Quantity VenueSlot::depth_qty(const Symbol &sym, Side side, int level) const {
+    const SymbolId sid = symtab_.lookup(sym);
+    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return 0u;
+    return books_[sid].depth_at(side, level).second;
 }
 
-const Order *find_order(const Book &book, hft::OrderId id) {
-  for (const auto &o : book.orders)
-    if (o.id == id) return &o;
-  return nullptr;
+Price VenueSlot::depth_price(const Symbol &sym, Side side, int level) const {
+    const SymbolId sid = symtab_.lookup(sym);
+    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return {};
+    return books_[sid].depth_at(side, level).first;
 }
 
-bool reduce(Book &book, hft::OrderId id, hft::Quantity qty) {
-  for (std::size_t i = 0; i < book.orders.size(); ++i) {
-    Order &order = book.orders[i];
-    if (order.id != id) continue;
-    const hft::Quantity removed = std::min(order.qty, qty);
-    order.qty -= removed;
-    if (order.qty == 0) book.orders.erase_unstable(i);
+bool VenueSlot::add_order(const Symbol &sym, Side side,
+                          OrderId id, Price price, Quantity qty) {
+    const SymbolId sid = symtab_.intern(sym);
+    if (sid == hft::INVALID_SYMBOL_ID) return false;
+    while (books_.size() <= (std::size_t)sid)
+        if (!books_.emplace_back()) return false;
+
+    books_[sid].add_order(side, id, price, qty);
+    orders_syms_[id] = sid;
+    
     return true;
-  }
-  return false;
 }
 
-hft::BookUpdate quote(const Book &book) {
-  hft::BookUpdate out{};
-  out.symbol = book.symbol;
-  hft::Price best_bid = std::numeric_limits<hft::Price>::min();
-  hft::Price best_ask = std::numeric_limits<hft::Price>::max();
-
-  for (const Order &order : book.orders) {
-    if (order.side == hft::Side::Buy && order.price > best_bid) best_bid = order.price;
-    if (order.side == hft::Side::Sell && order.price < best_ask) best_ask = order.price;
-  }
-  for (const Order &order : book.orders) {
-    if (order.side == hft::Side::Buy && order.price == best_bid) out.bid_size += order.qty;
-    if (order.side == hft::Side::Sell && order.price == best_ask) out.ask_size += order.qty;
-  }
-  if (out.bid_size != 0) out.bid_price = best_bid;
-  if (out.ask_size != 0) out.ask_price = best_ask;
-  return out;
+ExecutionFill VenueSlot::execute_order(OrderId id, Quantity qty)
+{
+    // do i need any checks?
+    return books_[orders_syms_[id]].execute_order(id, qty);
 }
 
-// Nth price level (0=top) bids descending, asks ascending
-// ! terrible naive impl :forgive me:
-std::pair<hft::Price, hft::Quantity> depth_at(const Book &book, hft::Side side,
-                                               int level) noexcept {
-  hft::FixedVector<hft::Price, 64> prices;
-  for (const auto &o : book.orders) {
-    if (o.side != side || o.qty == 0) continue;
-    bool seen = false;
-    for (size_t i = 0; i < prices.size(); ++i)
-      if (prices[i] == o.price) { seen = true; break; }
-    if (!seen && !prices.full()) prices.push_back(o.price);
-  }
-  for (size_t i = 1; i < prices.size(); ++i) {
-    hft::Price key = prices[i];
-    int j = (int)i - 1;
-    const bool asc = (side == hft::Side::Sell);
-    while (j >= 0 && (asc ? prices[j] > key : prices[j] < key)) {
-      prices[j + 1] = prices[j];
-      --j;
-    }
-    prices[j + 1] = key;
-  }
-  if (level < 0 || (size_t)level >= prices.size()) return {hft::Price{}, 0u};
-  const hft::Price target = prices[level];
-  hft::Quantity total = 0;
-  for (const auto &o : book.orders)
-    if (o.side == side && o.price == target) total += o.qty;
-  return {target, total};
+bool VenueSlot::cancel_order(OrderId id, Quantity qty) {
+    return books_[orders_syms_[id]].cancel_order(id, qty);
 }
 
-} // namespace
+// ---- FeedHandler --------------------------------------------------------
 
-class FeedHandler::Impl {
-public:
-  explicit Impl(hft::IMarketDataSink &s) : sink(s) {}
-
-  Book *find(const hft::Symbol &symbol) {
-    for (auto &book : books) if (book.symbol == symbol) return &book;
-    return nullptr;
-  }
-
-  const Book *find(const hft::Symbol &symbol) const {
-    for (const auto &book : books) if (book.symbol == symbol) return &book;
-    return nullptr;
-  }
-
-  Book *get(const hft::Symbol &symbol) {
-    if (Book *book = find(symbol)) return book;
-    Book *book = books.emplace_back();
-    if (book != nullptr) book->symbol = symbol;
-    return book;
-  }
-
-  void mark_stale() {
-    stale = true;
-    good_after_gap = 0;
-  }
-
-  void cache(const hft::BookUpdate &update) {
-    for (auto &old : latest) {
-      if (old.symbol == update.symbol) {
-        old = update;
-        return;
-      }
-    }
-    if (!latest.full()) latest.push_back(update);
-  }
-
-  hft::IMarketDataSink &sink;
-  hft::FixedVector<Book, 16> books{};
-  hft::FixedVector<hft::BookUpdate, 16> latest{};
-  hft::protocol::SequenceTracker seq{};
-  hft::BookUpdate empty{};
-  hft::VenueId venue_id{0};
-  bool has_venue{false};
-  bool stale{false};
-  uint8_t good_after_gap{0};
-};
-
-FeedHandler::FeedHandler(hft::IMarketDataSink &sink)
-    : impl_(std::make_unique<Impl>(sink)) {}
-
+FeedHandler::FeedHandler(hft::IMarketDataSink &sink) : sink_(sink) {}
 FeedHandler::~FeedHandler() = default;
 
-void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue_id) {
-  if (data == nullptr || len == 0) return;
-  impl_->venue_id = venue_id;
-  impl_->has_venue = true;
+const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId id) const {
+    for (std::size_t i = 0; i < states_.size(); ++i)
+        if (states_[i].venue_id() == id) return &states_[i];
+    return nullptr;
+}
 
-  auto frame = itch::unframe(std::span<const std::byte>{
-      reinterpret_cast<const std::byte *>(data), len});
-  if (!frame.ok()) return;
+void FeedHandler::handle_packet(const char *data, size_t len,
+                                hft::VenueId venue_id) {
+    if (!data || len == 0) return;
 
-  const auto seq = impl_->seq.observe(frame.value().sequence_number);
-  if (seq.kind == hft::protocol::SeqStatus::Kind::Gap) impl_->mark_stale();
-  else if (seq.kind == hft::protocol::SeqStatus::Kind::Duplicate) return;
-  else if (impl_->stale && ++impl_->good_after_gap >= 3) impl_->stale = false;
+    // TODO: find or create VenueSlot — blocked on VenueSlot having a VenueId id_ field
+    VenueSlot *slot = nullptr;
+    if (!slot) return;
 
-  auto decoded = itch::decode_message(frame.value());
-  if (!decoded.ok()) return;
+    auto frame = itch::unframe(std::span<const std::byte>{
+        reinterpret_cast<const std::byte *>(data), len});
+    if (!frame.ok()) return;
 
-  Book *changed = nullptr;
-  hft::Price    flow_price{};
-  hft::Quantity flow_qty{0};
-  hft::Side     flow_aggressor{hft::Side::Buy};
+    // TODO: seq check — seq_ is private on VenueSlot; expose via method or make public
+    // const auto status = slot->seq_.observe(frame.value().sequence_number);
+    // if (status.kind == Gap)      { slot->set_stale(true); }
+    // else if (status.kind == Dup) { return; }
+    // else if (slot->is_stale())   { /* tick good_after_gap, clear at K=3 */ }
 
-  std::visit([&](const auto &msg) {
-    using Msg = std::decay_t<decltype(msg)>;
-    if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
-      Book *book = impl_->get(symbol_from(msg.stock));
-      if (book == nullptr) { impl_->mark_stale(); return; }
-      const hft::Side side = msg.buy_sell_indicator == 'B' ? hft::Side::Buy
-                                                           : hft::Side::Sell;
-      const bool ok = add(*book, side,
+    auto decoded = itch::decode_message(frame.value());
+    if (!decoded.ok()) return;
+
+    Symbol        changed_sym{};
+    ExecutionFill flow{};
+    bool          changed = false;
+
+    std::visit([&](const auto &msg) {
+        using Msg = std::decay_t<decltype(msg)>;
+        if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
+            const Side side = msg.buy_sell_indicator == 'B' ? Side::Buy : Side::Sell;
+            changed_sym = hft::make_symbol(msg.stock);
+            changed = slot->add_order(changed_sym, side,
                           hft::common::swap64(msg.order_reference_number),
                           hft::common::swap32(msg.price),
                           hft::common::swap32(msg.shares));
-      if (!ok) impl_->mark_stale();
-      changed = book;
-    } else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
-      const auto id  = hft::common::swap64(msg.order_reference_number);
-      const auto qty = hft::common::swap32(msg.executed_shares);
-      for (auto &book : impl_->books) {
-        const Order *o = find_order(book, id);
-        if (!o) continue;
-        flow_price     = o->price;
-        flow_qty       = qty;
-        // aggressor is the side that crossed the spread (opposite of resting)
-        flow_aggressor = (o->side == hft::Side::Buy) ? hft::Side::Sell
-                                                      : hft::Side::Buy;
-        reduce(book, id, qty);
-        changed = &book;
-        break;
-      }
-    } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
-      const auto id  = hft::common::swap64(msg.order_reference_number);
-      const auto qty = hft::common::swap32(msg.canceled_shares);
-      for (auto &book : impl_->books)
-        if (reduce(book, id, qty)) { changed = &book; break; }
-    }
-  }, decoded.value());
+        } else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
+            flow    = slot->execute_order(
+                          hft::common::swap64(msg.order_reference_number),
+                          hft::common::swap32(msg.executed_shares));
+            changed = flow.valid;
+            // TODO: set changed_sym from OrderRecord once execute_order is wired
+        } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
+            changed = slot->cancel_order(
+                          hft::common::swap64(msg.order_reference_number),
+                          hft::common::swap32(msg.canceled_shares));
+            // TODO: set changed_sym from OrderRecord once cancel_order is wired
+        }
+    }, decoded.value());
 
-  if (changed == nullptr) return;
-  hft::BookUpdate update  = quote(*changed);
-  update.venue_id         = impl_->venue_id;
-  update.has_gap          = impl_->stale;
-  update.recv_ns          = hft::now();
-  update.last_trade_price = flow_price;
-  update.last_trade_qty   = flow_qty;
-  if (flow_qty > 0)
-    update.aggressor_side = flow_aggressor;
-  impl_->cache(update);
-  impl_->sink.on_book_update(update);
-}
-
-const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId venue_id) const {
-  return !impl_->has_venue || venue_id == impl_->venue_id ? this : nullptr;
-}
-
-hft::VenueId FeedHandler::venue_id() const { return impl_->venue_id; }
-bool FeedHandler::is_stale() const { return impl_->stale; }
-
-const hft::BookUpdate &FeedHandler::bbo(const hft::Symbol &symbol) const {
-  for (const auto &update : impl_->latest) if (update.symbol == symbol) return update;
-  return impl_->empty;
-}
-
-hft::Quantity FeedHandler::depth_qty(const hft::Symbol &symbol, hft::Side side,
-                                     int level) const {
-  const Book *book = impl_->find(symbol);
-  return book ? depth_at(*book, side, level).second : 0u;
-}
-
-hft::Price FeedHandler::depth_price(const hft::Symbol &symbol, hft::Side side,
-                                    int level) const {
-  const Book *book = impl_->find(symbol);
-  return book ? depth_at(*book, side, level).first : hft::Price{};
+    if (changed)
+        sink_.on_book_update(slot->build_update(changed_sym, hft::now(), flow));
 }
 
 } // namespace trading::feed
