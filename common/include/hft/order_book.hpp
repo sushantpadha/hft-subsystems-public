@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <unordered_map>
+#include <algorithm>
 #include "hft/interfaces/order_book.hpp"
 #include "hft/object_pool.hpp"
 #include "hft/types.hpp"
@@ -27,10 +28,9 @@ public:
         if (it == orders_.end()) return false;
         auto node_handle = it->second;
         OrderNode* node = pool.deref(node_handle);
-        bool flag = (node->side == Side::Buy) ? cancel_order_(bids_, node, node_handle)
-                                                : cancel_order_(asks_, node, node_handle);
-        if (flag) orders_.erase(it);
-        return flag;
+        orders.erase(it);
+        if (node->side == Side::Buy) return cancel_order_(bids_, node, node_handle);
+        else return cancel_order_(asks_, node, node_handle);
     }
 
 private:
@@ -79,9 +79,9 @@ private:
 
     template <typename T>
     bool cancel_order_(T& tree, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle) {
-        auto it2 = tree.find(node->price);
-        if (it2 == tree.end()) return false;
-        PriceLevel& level = it2->second;
+        auto it = tree.find(node->price);
+        if (it == tree.end()) return false;
+         PriceLevel& level = it->second;
         if (node->prev.valid()) {
             pool.deref(node->prev)->next = node->next;
         } else {
@@ -94,7 +94,7 @@ private:
         }
         level.qty -= node->qty;
         pool.release(node_handle);
-        if (!level.head.valid()) tree.erase(it2);
+        if (!level.head.valid()) tree.erase(it);
         return true;
     }
 };
