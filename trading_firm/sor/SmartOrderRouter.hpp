@@ -2,6 +2,7 @@
 
 #include "hft/interfaces/smart_order_router.hpp"
 #include "hft/interfaces/venue.hpp"
+#include "hft/interfaces/execution_listener.hpp"
 
 namespace trading::sor {
 

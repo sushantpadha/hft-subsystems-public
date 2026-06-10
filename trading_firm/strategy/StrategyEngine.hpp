@@ -2,10 +2,11 @@
 
 #include "hft/interfaces/market_data_sink.hpp"
 #include "hft/interfaces/smart_order_router.hpp"
+#include "hft/interfaces/execution_listener.hpp"
 
 namespace trading::strategy {
 
-class StrategyEngine : public hft::IMarketDataSink {
+class StrategyEngine : public hft::IMarketDataSink, public hft::IExecutionListener {
 private:
     hft::ISmartOrderRouter& sor_;
 
