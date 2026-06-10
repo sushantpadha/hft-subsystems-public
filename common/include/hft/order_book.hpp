@@ -14,15 +14,24 @@
 
 namespace hft {
 
-template <std::size_t N = 1024> // size of pool at each price level
+template <std::size_t N = 1024> // size of pool
 class OrderBook : public IOrderBook<N> {
 public:
+    /** 
+     * Adds an order to the order book.
+     * Returns false when order_id already there
+     * or unable to allocate on the object pool.
+     */
     bool add_order(Side side, OrderId order_id, Price price, Quantity qty) override {
         if (orders_.contains(order_id)) return false;
         if (side == Side::Buy) return add_order_(bids_, side, order_id, price, qty);
         else return add_order_(asks_, side, order_id, price, qty);
     }
 
+    /**
+     * Cancels an order be removing it from the order book.
+     * Returns false when order_id not present.
+     */
     bool cancel_order(OrderId order_id) override {
         auto it = orders_.find(order_id);
         if (it == orders_.end()) return false;
@@ -33,6 +42,12 @@ public:
         else return cancel_order_(asks_, node, node_handle);
     }
 
+    /**
+     * Executes <= qty volume of the order.
+     * Deletes the order from the order book if volume drops to
+     * zero on execution.
+     * Returns an invalid ExecutionFill when order_id not present.
+     */
     ExecutionFill execute_order(OrderId order_id, Quantity qty) override {
         auto it = orders_.find(order_id);
         if (it == orders_.end()) return ExecutionFill{};
@@ -42,6 +57,12 @@ public:
         else return execute_order_(asks_, order_id, qty, Side::Buy, node, node_handle, it);
     }
 
+    /**
+     * Removes the order with old_order_id, adds an order with new_order_id.
+     * Return sfalse when old_order_id not present,
+     * new_order_id already present or
+     * an issue during cancellation/addition.
+     */
     bool replace_order(OrderId old_order_id, OrderId new_order_id, Price new_price, Quantity new_qty) override {
         auto it = orders_.find(old_order_id);
         if (it == orders_.end()) return false;
@@ -56,6 +77,10 @@ public:
         return add_order(side, new_order_id, new_price, new_qty);
     }
 
+    /**
+     * Returns the BBO.
+     * Returns 0 for non-existent orders.
+     */
     BBO get_bbo() override {
         BBO res{};
         if (!bids_.empty()) {
