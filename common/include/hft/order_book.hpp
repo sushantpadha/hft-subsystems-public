@@ -56,6 +56,21 @@ public:
         return add_order(side, new_order_id, new_price, new_qty);
     }
 
+    BBO get_bbo() override {
+        BBO res{};
+        if (!bids_.empty()) {
+            PriceLevel level = bids_.begin()->second;
+            res.bid_price = level.price;
+            res.bid_size = level.qty;
+        }
+        if (!asks_.empty()) {
+            PriceLevel level = asks_.begin()->second;
+            res.ask_price = level.price;
+            res.ask_size = level.qty;
+        }
+        return res;
+    }
+
 private:
     struct OrderNode { // price level doubly linked list
         OrderId order_id{};
