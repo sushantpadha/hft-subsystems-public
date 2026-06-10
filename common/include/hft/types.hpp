@@ -26,5 +26,7 @@ enum class VerdictKind : uint8_t {
 };
 
 using VenueId = uint8_t;
+// ! added by grp 1: index into the configured symbol universe
+using SymbolId = uint16_t;
 
 }  // namespace hft
