@@ -5,7 +5,11 @@
 #include "hft/interfaces/order_book.hpp"
 #include "hft/object_pool.hpp"
 #include "hft/types.hpp"
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wclass-memaccess"
 #include "hft/external/btree/map.h"
+#pragma GCC diagnostic pop
 
 namespace hft {
 
