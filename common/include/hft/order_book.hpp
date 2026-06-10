@@ -95,12 +95,12 @@ private:
 
     template <typename T>
     bool add_order_(T& tree, Side side, OrderId order_id, Price price, Quantity qty) {
+        auto new_node = pool.allocate();
+        if (!new_node.valid()) return false; // pool unable to allocate
         if (!tree.contains(price)) {
             tree[price] = {price, 0, {}, {}};
         }
         PriceLevel& level = tree[price];
-        auto new_node = pool.allocate();
-        if (!new_node.valid()) return false; // pool unable to allocate
         *pool.deref(new_node) = {order_id, price, qty, side, {}, {}};
         if (level.tail.valid()) {
             pool.deref(new_node)->prev = level.tail;
