@@ -1,5 +1,5 @@
-template <typename T, typename F>
-void publish_order(char type, const T& msg, F encode_order) {
+template <typename T>
+void publish_order(char type, const T& msg) {
     std::array<std::byte, sizeof(msg)> body{};
     encode_order(msg, body);   // struct → bytes
     
