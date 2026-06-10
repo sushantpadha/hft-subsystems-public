@@ -13,6 +13,18 @@ namespace trading::exec_listener {
     public:
         bool add_listener(hft::IExecutionListener& listener);
 
+        void on_order_accepted(
+            const hft::protocol::ouch42::OrderAcceptedMessage& msg
+        ) override;
+
+        void on_order_executed(
+            const hft::protocol::ouch42::OrderExecutedMessage& msg
+        ) override;
+
+        void on_order_cancelled(
+            const hft::protocol::ouch42::OrderCancelledMessage& msg
+        ) override;
+
     private:
         hft::FixedVector<
             std::reference_wrapper<hft::IExecutionListener>,
