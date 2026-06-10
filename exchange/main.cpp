@@ -36,22 +36,38 @@ struct PublishingEngine : public hft::IMatchingEngine {
 
     void process_order(
         const ouch42::EnterOrderMessage& order,
-        ouch42::OrderAcceptedMessage&    out_accept,
-        ouch42::OrderExecutedMessage&    out_exec
+        MatchResult& out_result
     ) override {
-        real.process_order(order, out_accept, out_exec);
+        real.process_order(order, out_result);
 
         // Convert the OUCH execution report (for the client) into the ITCH
         // OrderExecuted event (for the market-data feed). ITCH identifies the
         // resting order by exchange-assigned order_reference_number (from the
         // accept message), not by the client's user_order_token.
-        if (out_exec.message_type == 'E') {
-            itch50::OrderExecutedMessage itch_exec{};
-            itch_exec.order_reference_number = out_accept.order_reference_number;
-            itch_exec.executed_shares        = out_exec.executed_shares;
-            itch_exec.match_number           = out_exec.match_number;
-            pub.publish_execution(itch_exec);
+
+        if (out_result.accepted) {
+            for (auto out_exec : out_result.executions) {
+                itch50::OrderExecutedMessage itch_exec{};
+                itch_exec.order_reference_number = out_result.accepted->order_reference_number;
+                itch_exec.executed_shares        = out_exec.executed_shares;
+                itch_exec.match_number           = out_exec.match_number;
+                pub.publish_execution(itch_exec);
+            }
         }
+    }
+
+    void process_cancel_order(
+        const ouch42::CancelOrderMessage& order,
+        MatchResult& out_result
+    ) override {
+        real.process_cancel_order(order, out_result);
+    }
+
+    void process_replace_order(
+        const ouch42::ReplaceOrderMessage& order,
+        MatchResult& out_result
+    ) override {
+        real.process_replace_order(order, out_result);
     }
 };
 

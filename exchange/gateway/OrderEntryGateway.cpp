@@ -15,7 +15,7 @@ void OrderEntryGateway::run() {
 
     while (true) {
         hft::SocketHandle conn = listener.accept();
-        std::thread t(handle, this, std::move(conn));
+        std::thread t(&OrderEntryGateway::handle, this, std::move(conn));
         t.detach();
     }
 }
