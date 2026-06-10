@@ -12,19 +12,21 @@ namespace hft {
 template <std::size_t N = 1024> // size of pool at each price level
 class OrderBook : public IOrderBook<N> {
 public:
-    void add_order(Side side, OrderId order_id, Price price, Quantity qty) override {
-        if (side == Side::Buy) add_order_(bids_, side, order_id, price, qty);
-        else add_order_(asks_, side, order_id, price, qty);
+    bool add_order(Side side, OrderId order_id, Price price, Quantity qty) override {
+        if (orders_.contains(order_id)) return false;
+        if (side == Side::Buy) return add_order_(bids_, side, order_id, price, qty);
+        else return add_order_(asks_, side, order_id, price, qty);
     }
 
-    void cancel_order(OrderId order_id) override {
+    bool cancel_order(OrderId order_id) override {
         auto it = orders_.find(order_id);
-        if (it == orders_.end()) return;
+        if (it == orders_.end()) return false;
         auto node_handle = it->second;
         OrderNode* node = pool.deref(node_handle);
-        if (node->side == Side::Buy) cancel_order_(bids_, node, node_handle);
-        else cancel_order_(asks_, node, node_handle);
-        orders_.erase(it);
+        bool flag = (node->side == Side::Buy) ? cancel_order_(bids_, node, node_handle)
+                                                : cancel_order_(asks_, node, node_handle);
+        if (flag) orders_.erase(it);
+        return flag;
     }
 
 private:
@@ -50,13 +52,13 @@ private:
     std::unordered_map<OrderId, typename ObjectPool<OrderNode, N>::Handle> orders_; // inefficient, still to implement a cache-friendly hash map
 
     template <typename T>
-    void add_order_(T& tree, Side side, OrderId order_id, Price price, Quantity qty) {
+    bool add_order_(T& tree, Side side, OrderId order_id, Price price, Quantity qty) {
         if (!tree.contains(price)) {
             tree[price] = {price, 0, {}, {}};
         }
         PriceLevel& level = tree[price];
         auto new_node = pool.allocate();
-        if (!new_node.valid()) return; // pool unable to allocate
+        if (!new_node.valid()) return false; // pool unable to allocate
         *pool.deref(new_node) = {order_id, price, qty, side, {}, {}};
         if (level.tail.valid()) {
             pool.deref(new_node)->prev = level.tail;
@@ -68,12 +70,13 @@ private:
         }
         level.qty += qty;
         orders_[order_id] = new_node;
+        return true;
     }
 
     template <typename T>
-    void cancel_order_(T& tree, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle) {
+    bool cancel_order_(T& tree, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle) {
         auto it2 = tree.find(node->price);
-        if (it2 == tree.end()) return;
+        if (it2 == tree.end()) return false;
         PriceLevel& level = it2->second;
         if (node->prev.valid()) {
             pool.deref(node->prev)->next = node->next;
@@ -88,6 +91,7 @@ private:
         level.qty -= node->qty;
         pool.release(node_handle);
         if (!level.head.valid()) tree.erase(it2);
+        return true;
     }
 };
 
