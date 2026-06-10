@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include "hft/event.hpp"
 #include "hft/types.hpp"
 
@@ -12,6 +13,7 @@ struct BBO {
     Quantity ask_size{};
 };
 
+template <std::size_t N = 1024> // size of pool at each price level
 class IOrderBook {
 public:
     virtual ~IOrderBook() = default;
