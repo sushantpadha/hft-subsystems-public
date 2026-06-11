@@ -9,6 +9,8 @@
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wclass-memaccess"
+#pragma GCC diagnostic ignored "-Wdeprecated-copy"
+#pragma GCC diagnostic ignored "-Warray-bounds"
 #include "hft/external/btree/map.h"
 #pragma GCC diagnostic pop
 
@@ -96,6 +98,22 @@ public:
         return res;
     }
 
+    OrderId front_order_id(Side side) override{
+        if(side == Side::Buy){
+            if(bids_.empty()) return 0;
+            auto head = bids_.begin()->second.head;
+
+            if(!head.valid()) return 0;
+            return pool.deref(head)->order_id;
+        }
+
+        if(asks_.empty()) return 0;
+        auto head = asks_.begin()->second.head;
+
+        if(!head.valid()) return 0;
+        return pool.deref(head)->order_id;
+    }
+
 private:
     struct OrderNode { // price level doubly linked list
         OrderId order_id{};
@@ -117,7 +135,7 @@ private:
     btree::map<Price, PriceLevel, std::greater<Price>> bids_;
     btree::map<Price, PriceLevel, std::less<Price>> asks_;
     std::unordered_map<OrderId, typename ObjectPool<OrderNode, N>::Handle> orders_; // inefficient, still to implement a cache-friendly hash map
-
+    
     template <typename T>
     bool add_order_(T& tree, Side side, OrderId order_id, Price price, Quantity qty) {
         auto new_node = pool.allocate();
@@ -162,7 +180,7 @@ private:
     }
 
     template <typename T, typename I>
-    ExecutionFill execute_order_(T& tree, OrderId order_id, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
+    ExecutionFill execute_order_(T& tree, OrderId /*order_id*/, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
         auto it = tree.find(node->price);
         if (it == tree.end()) return ExecutionFill{};
         PriceLevel& level = it->second;
