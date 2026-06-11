@@ -1,5 +1,7 @@
 #include "CrossVenue.hpp"
 
+#include <iostream>
+
 namespace trading::strategy {
 
 void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
@@ -11,74 +13,77 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
     if (sid == INVALID_SYMBOL_ID) return;
 
     const uint32_t idx = hft::book_index(static_cast<uint8_t>(vid), static_cast<uint16_t>(sid));
-}
+    latest_updates_[idx] = u;
 
-}  // namespace trading::strategy
-
-namespace trading::strategy {
-
-StrategyEngine::StrategyEngine(hft::ISmartOrderRouter& sor) : sor_(sor) {}
-
-void StrategyEngine::update_venue_state(const hft::BboUpdate& bbo) {
-    std::string sym(bbo.symbol.value.data(), 8);
-    auto& venues = market_venue_states_[sym];
-    venues[bbo.venue_id] = {bbo.bid_price, bbo.ask_price, true};
-}
-
-void StrategyEngine::run_cross_venue_arb(const hft::BboUpdate& bbsymo) {
-    // TODO: Improve the speed (by instead of looping just check against best one), other optimizations
-
-    std::string sym(bbo.symbol.value.data(), 8);
-    const auto& all_venues = market_venue_states_[sym];
-    const auto& current = all_venues[bbo.venue_id];
-    if (!current.has_data) return;
-    
-    // (OPTIMIZATION) in our prototype their are only 8 venues, so loop would be really good (but we can optimize it too)
-    for (size_t i = 0; i < MAX_VENUES; ++i) {
-        if (i == bbo.venue_id || !all_venues[i].has_data) continue;
-        const auto& other = all_venues[i];
+    // Check against all other venues for the same symbol
+    for (uint8_t other_vid = 0; other_vid < MAX_VENUES; ++other_vid) {
+        if (other_vid == vid) continue;
+        if (!ctx_.isActive(other_vid)) continue;
         
-        // Current Venue Bid > Other Venue Ask
-        if (current.bid_price.ticks > other.ask_price.ticks && other.ask_price.ticks > 0) {
-            // Buy the cheap Ask
-            hft::ParentOrder buy_order{bbo.symbol, hft::Side::Buy, 100, other.ask_price};
-            hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> buy_children;
-            sor_.route_order(buy_order, buy_children);
-            
-            // Sell into the high Bid
-            hft::ParentOrder sell_order{bbo.symbol, hft::Side::Sell, 100, current.bid_price};
-            hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> sell_children;
-            sor_.route_order(sell_order, sell_children);
-            
-            std::cout << "[Arb] Executed Buy-Sell pair for " << sym << " profit: " 
-                      << (current.bid_price.ticks - other.ask_price.ticks) << " ticks\n";
+        const uint32_t other_idx = hft::book_index(other_vid, static_cast<uint16_t>(sid));
+        const auto& other_u = latest_updates_[other_idx];
+        
+        // Ensure other_u is initialized with the correct symbol
+        if (other_u.symbol != u.symbol) continue;
+
+        // Condition 1: Current venue bid > Other venue ask (Other venue is lagging)
+        if (u.bid_price > other_u.ask_price && other_u.ask_price > 0) {
+            if (u.bid_size >= SIZE_MIN && other_u.ask_size >= SIZE_MIN) {
+                st_[idx].persist_count++;
+                if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
+                    if (router_) {
+                        hft::ParentOrder parent{};
+                        parent.symbol = u.symbol;
+                        parent.qty = 10;
+                        parent.tif = hft::TimeInForce::Ioc;
+                        parent.venue_id = other_vid; // Buy lagging venue
+                        parent.side = hft::Side::Buy;
+                        parent.limit_price = other_u.ask_price;
+                        hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+                        std::cout << "[Arb] Detected dislocation. Buying lagging venue " << (int)other_vid 
+                                  << " for " << std::string(u.symbol.data(), u.symbol.size()) 
+                                  << " at price " << parent.limit_price << "\n";
+                        router_->route_order(parent, out_child_orders);
+                    }
+                    st_[idx].in_pos = true;
+                }
+            } else {
+                st_[idx].persist_count = 0;
+            }
         }
         
-        // Other Venue Bid > Current Venue Ask
-        if (other.bid_price.ticks > current.ask_price.ticks && current.ask_price.ticks > 0) {
-            // Buy current cheap Ask
-            hft::ParentOrder buy_order{bbo.symbol, hft::Side::Buy, 100, current.ask_price};
-            hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> buy_children;
-            sor_.route_order(buy_order, buy_children);
-            
-            // Sell into other high Bid
-            hft::ParentOrder sell_order{bbo.symbol, hft::Side::Sell, 100, other.bid_price};
-            hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> sell_children;
-            sor_.route_order(sell_order, sell_children);
-            std::cout << "[Arb] Executed Buy-Sell pair for " << sym << " profit: " 
-                      << (other.bid_price.ticks - current.ask_price.ticks) << " ticks\n";
+        // Condition 2: Other venue bid > Current venue ask (Current venue is lagging)
+        else if (other_u.bid_price > u.ask_price && u.ask_price > 0) {
+            if (other_u.bid_size >= SIZE_MIN && u.ask_size >= SIZE_MIN) {
+                st_[idx].persist_count++;
+                if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
+                    if (router_) {
+                        hft::ParentOrder parent{};
+                        parent.symbol = u.symbol;
+                        parent.qty = 10;
+                        parent.tif = hft::TimeInForce::Ioc;
+                        parent.venue_id = vid; // Buy lagging venue
+                        parent.side = hft::Side::Buy;
+                        parent.limit_price = u.ask_price;
+                        hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+                        std::cout << "[Arb] Detected dislocation. Buying lagging venue " << (int)vid 
+                                  << " for " << std::string(u.symbol.data(), u.symbol.size()) 
+                                  << " at price " << parent.limit_price << "\n";
+                        router_->route_order(parent, out_child_orders);
+                    }
+                    st_[idx].in_pos = true;
+                }
+            } else {
+                st_[idx].persist_count = 0;
+            }
+        } else {
+            // Dislocation closed or not present
+            st_[idx].persist_count = 0;
+            if (u.bid_price <= other_u.ask_price && u.ask_price >= other_u.bid_price) {
+                st_[idx].in_pos = false;
+            }
         }
     }
-}
-
-void StrategyEngine::on_book_update(const hft::BookUpdate&) {
-    // No-op
-}
-
-void StrategyEngine::on_bbo_update(const hft::BboUpdate& bbo) {
-    // Strategy 1: Cross-venue arbitrage
-    update_venue_state(bbo);
-    run_cross_venue_arb(bbo);
 }
 
 }  // namespace trading::strategy
