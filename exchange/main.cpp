@@ -50,7 +50,7 @@ struct PublishingEngine : public hft::IMatchingEngine {
 
             itch_add.stock_locate = hft::common::swap16(acc.stock_locate);
             itch_add.tracking_number = hft::common::swap16(0);
-            hft::common::store_48_bit_ts(itch_add.timestamp, static_cast<uint64_t>(acc.timestamp));
+            hft::common::store_48_bit_ts(itch_add.timestamp, hft::ns_since_midnight(acc.timestamp));
             itch_add.order_reference_number = hft::common::swap64(acc.order_reference_number);
             itch_add.buy_sell_indicator = hft::protocol::itch50::to_char(acc.buy_sell_indicator);
             itch_add.shares = hft::common::swap32(acc.order_quantity);
@@ -64,7 +64,7 @@ struct PublishingEngine : public hft::IMatchingEngine {
                     hft::protocol::itch50::OrderExecutedMessage itch_exec{};
                     itch_exec.stock_locate = hft::common::swap16(fill.stock_locate);
                     itch_exec.tracking_number = hft::common::swap16(0);
-                    hft::common::store_48_bit_ts(itch_exec.timestamp, static_cast<uint64_t>(fill.timestamp));
+                    hft::common::store_48_bit_ts(itch_exec.timestamp, hft::ns_since_midnight(fill.timestamp));
                     itch_exec.order_reference_number = hft::common::swap64(fill.order_reference_number);
                     itch_exec.executed_shares = hft::common::swap32(fill.shares);
                     itch_exec.match_number = hft::common::swap64(fill.match_id);
@@ -74,7 +74,7 @@ struct PublishingEngine : public hft::IMatchingEngine {
                     hft::protocol::itch50::OrderExecutedWithPriceMessage itch_exec{};
                     itch_exec.stock_locate = hft::common::swap16(fill.stock_locate);
                     itch_exec.tracking_number = hft::common::swap16(0);
-                    hft::common::store_48_bit_ts(itch_exec.timestamp, static_cast<uint64_t>(fill.timestamp));
+                    hft::common::store_48_bit_ts(itch_exec.timestamp, hft::ns_since_midnight(fill.timestamp));
                     itch_exec.order_reference_number = hft::common::swap64(fill.order_reference_number);
                     itch_exec.executed_shares = hft::common::swap32(fill.shares);
                     itch_exec.match_number = hft::common::swap64(fill.match_id);
@@ -99,7 +99,7 @@ struct PublishingEngine : public hft::IMatchingEngine {
             
             itch_can.stock_locate           = hft::common::swap16(can.stock_locate);
             itch_can.tracking_number        = hft::common::swap16(0);
-            hft::common::store_48_bit_ts(itch_can.timestamp, static_cast<uint64_t>(can.timestamp));
+            hft::common::store_48_bit_ts(itch_can.timestamp, hft::ns_since_midnight(can.timestamp));
             itch_can.order_reference_number = hft::common::swap64(can.order_reference_number);
             itch_can.canceled_shares        = hft::common::swap32(can.canceled_shares);
             
