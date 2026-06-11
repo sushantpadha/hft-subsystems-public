@@ -12,6 +12,10 @@ struct MockVenueClient : public hft::IVenueClient {
         ++send_count;
         return hft::SendResult{hft::SendStatus::Sent};
     }
+    hft::SendResult send(const hft::CancelOrder&) override {
+        ++send_count;
+        return hft::SendResult{hft::SendStatus::Sent};
+    }
 };
 
 static hft::ParentOrder make_parent(hft::Quantity qty) {
@@ -27,11 +31,22 @@ static hft::ParentOrder make_parent(hft::Quantity qty) {
 // receiving at least one child, and the total child quantity must equal the
 // parent quantity.
 TEST(SmartOrderRouterTest, SplitsParentAcrossVenues) {
-    SmartOrderRouter sor;
+    
     MockVenueClient v1, v2;
-    sor.add_venue(&v1);
-    sor.add_venue(&v2);
+    hft::FixedVector<hft::VenueDetails, 8> details;
+    details[0].client = &v1;
+    details[0].ip = 0;
+    details[0].name="a";
+    details[0].port=0;
+    details[0].id = 1;
 
+    details[0].client = &v2;
+    details[0].ip = 0;
+    details[0].name="b";
+    details[0].port=1;
+    details[0].id = 1;
+
+    SmartOrderRouter sor{details};
     hft::FixedVector<hft::ChildOrder, 16> children{};
     sor.route_order(make_parent(100), children);
 
@@ -48,10 +63,21 @@ TEST(SmartOrderRouterTest, SplitsParentAcrossVenues) {
 // Each child order in out_child_orders must be well-formed: parent's symbol
 // and side, non-zero quantity, and distinct child_ids.
 TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
-    SmartOrderRouter sor;
-    MockVenueClient v1;
-    sor.add_venue(&v1);
+    MockVenueClient v1, v2;
+    hft::FixedVector<hft::VenueDetails, 8> details;
+    details[0].client = &v1;
+    details[0].ip = 0;
+    details[0].name="a";
+    details[0].port=0;
+    details[0].id = 1;
 
+    details[0].client = &v2;
+    details[0].ip = 0;
+    details[0].name="b";
+    details[0].port=1;
+    details[0].id = 1;
+
+    SmartOrderRouter sor{details};
     hft::FixedVector<hft::ChildOrder, 16> children{};
     sor.route_order(make_parent(50), children);
 
@@ -74,7 +100,8 @@ TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
 
 // With no venues registered, route_order must return cleanly and produce no children.
 TEST(SmartOrderRouterTest, NoVenuesIsSafe) {
-    SmartOrderRouter sor;
+    hft::FixedVector<hft::VenueDetails, 8> venues;
+    SmartOrderRouter sor{venues};
     hft::FixedVector<hft::ChildOrder, 16> children{};
     EXPECT_NO_FATAL_FAILURE(sor.route_order(make_parent(100), children));
     EXPECT_EQ(children.size(), 0u);
