@@ -14,12 +14,9 @@ void StrategyEngine::on_book_update(const hft::BookUpdate& update) {
 
 // none defined!
 
-void StrategyEngine::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage &msg) {};
-
-void StrategyEngine::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage &msg) {};
-
-void StrategyEngine::on_order_cancelled(const hft::protocol::ouch42::OrderCancelledMessage &msg) {};
-
-void StrategyEngine::on_order_rejected(const hft::protocol::ouch42::OrderRejectedMessage &msg) {};
+void StrategyEngine::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage&) {}
+void StrategyEngine::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage&) {}
+void StrategyEngine::on_order_cancelled(const hft::protocol::ouch42::OrderCancelledMessage&) {}
+void StrategyEngine::on_order_rejected(const hft::protocol::ouch42::OrderRejectedMessage&) {}
 
 }  // namespace trading::strategy
