@@ -3,6 +3,7 @@
 #include <cstddef>
 #include "hft/event.hpp"
 #include "hft/symbol.hpp"
+#include "hft/interfaces/order_book.hpp"
 
 namespace hft {
 
@@ -36,18 +37,18 @@ public:
     virtual Price    depth_price(const Symbol &, Side, int level) const = 0;
 
     // ---- book write (FH calls these via non-const ptr; SE cannot) -------
-    // add_order: intern symbol on first sight; register order in lookup table.
-    // Returns false if book or order table is full.
+    // ! all these signatures mirror hat in order_book.hpp with symbol added
+    // ! return false if book or order table is full / cant find order_id etc.
+
+    // add_order: intern symbol on first sight; register order in lookup table
     virtual bool     add_order(const Symbol &, Side, OrderId, Price, Quantity) = 0;
 
-    // execute_order: resolve symbol via internal order table, reduce qty,
-    // recompute BBO. Returns FlowInfo capturing price/side BEFORE reduction.
-    // valid==false if order_id unknown.
+    // valid=false in any invalid case
     virtual ExecutionFill execute_order(OrderId, Quantity) = 0;
 
-    // cancel_order: reduce qty (partial cancel) or remove order entirely.
-    // Returns false if order_id unknown.
-    virtual bool     cancel_order(OrderId, Quantity) = 0;
+    virtual bool cancel_order(OrderId) = 0;
+
+    virtual bool replace_order(OrderId, OrderId, Price, Quantity) = 0;
 
     // set_stale: FH calls on seq gap (true) and after K=3 recovery (false).
     virtual void     set_stale(bool) = 0;

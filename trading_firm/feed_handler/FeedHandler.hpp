@@ -13,6 +13,8 @@
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/interfaces/market_data_sink.hpp"
 #include "hft/symbol.hpp"
+#include "hft/protocol/itch_codec.hpp"
+#include "hft/protocol/sequence.hpp"
 #include <unordered_map>
 #include "SomeBook.hpp"
 
@@ -35,28 +37,29 @@ class VenueSlot : public hft::IVenueState
     {
     }
 
-    virtual VenueId venue_id() const noexcept;
-    virtual bool is_stale() const noexcept; // true while seq gap unrecovered (K=3 rule) or last update too old
+    virtual VenueId venue_id() const noexcept override;
+    virtual bool is_stale() const noexcept; // true while seq gap unrecovered (K=3 rule) or last update too ol overrided
 
-    virtual SymbolId lookup_symbol(const Symbol &) const noexcept;
+    virtual SymbolId lookup_symbol(const Symbol &) const noexcept override;
 
-    virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const;
+    virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const override;
 
-    virtual Quantity depth_qty(const Symbol &, Side, int level) const;
-    virtual Price depth_price(const Symbol &, Side, int level) const;
+    virtual Quantity depth_qty(const Symbol &, Side, int level) const override;
+    virtual Price depth_price(const Symbol &, Side, int level) const override;
 
-    virtual bool add_order(const Symbol &, Side, OrderId, Price, Quantity);
+    virtual bool add_order(const Symbol &, Side, OrderId, Price, Quantity) override;
 
-    virtual ExecutionFill execute_order(OrderId, Quantity);
+    virtual ExecutionFill execute_order(OrderId, Quantity) override;
 
-    virtual bool cancel_order(OrderId, Quantity);
+    virtual bool cancel_order(OrderId) override;
+    virtual bool replace_order(OrderId, OrderId, Price, Quantity) override;
 
-    virtual void set_stale(bool);
+    virtual void set_stale(bool) override;
 
   private:
     hft::SymbolTable &symtab_;
     VenueId id_;
-    hft::FixedVector<SomeBook, hft::MAX_SYMBOLS> books_{};
+    hft::FixedVector<SomeBook<1024>, hft::MAX_SYMBOLS> books_{};
     std::unordered_map<OrderId, SymbolId> orders_syms_{}; // ! optimize?
     bool stale_{};
     hft::protocol::SequenceTracker seq_{};

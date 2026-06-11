@@ -97,8 +97,13 @@ ExecutionFill VenueSlot::execute_order(OrderId id, Quantity qty)
     return books_[orders_syms_[id]].execute_order(id, qty);
 }
 
-bool VenueSlot::cancel_order(OrderId id, Quantity qty) {
-    return books_[orders_syms_[id]].cancel_order(id, qty);
+bool VenueSlot::cancel_order(OrderId id) {
+    return books_[orders_syms_[id]].cancel_order(id);
+}
+
+bool VenueSlot::replace_order(OrderId old_id, OrderId new_id,
+                               Price price, Quantity qty) {
+    return books_[orders_syms_[old_id]].replace_order(old_id, new_id, price, qty);
 }
 
 // ---- FeedHandler --------------------------------------------------------
@@ -112,6 +117,7 @@ const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId id) const {
     return nullptr;
 }
 
+// ! AI GEN STUB FOR NOW
 void FeedHandler::handle_packet(const char *data, size_t len,
                                 hft::VenueId venue_id) {
     if (!data || len == 0) return;
@@ -154,8 +160,8 @@ void FeedHandler::handle_packet(const char *data, size_t len,
             // TODO: set changed_sym from OrderRecord once execute_order is wired
         } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
             changed = slot->cancel_order(
-                          hft::common::swap64(msg.order_reference_number),
-                          hft::common::swap32(msg.canceled_shares));
+                          hft::common::swap64(msg.order_reference_number)
+                          );
             // TODO: set changed_sym from OrderRecord once cancel_order is wired
         }
     }, decoded.value());

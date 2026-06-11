@@ -25,7 +25,7 @@ public:
         }
     }
 
-    ExecutionFill cute_order(hft::OrderId id, hft::Quantity qty) override {
+    ExecutionFill execute_order(hft::OrderId id, hft::Quantity qty) override {
         for (std::size_t i = 0; i < orders_.size(); ++i) {
             if (orders_[i].id != id) continue;
             if (qty >= orders_[i].qty) orders_.erase_unstable(i);
