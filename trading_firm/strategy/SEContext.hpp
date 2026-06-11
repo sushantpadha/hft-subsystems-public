@@ -2,7 +2,6 @@
 
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/rolling_buffer.hpp"
-#include "hft/symbol.hpp"
 #include "hft/timestamp.hpp"
 #include "hft/values.hpp"
 #include <array>
@@ -12,7 +11,7 @@ namespace trading::strategy {
 
 using hft::BookUpdate, hft::IVenueState;
 using hft::Price, hft::Quantity, hft::Side, hft::SymbolId;
-using hft::RollingBuffer, hft::SymbolTable;
+using hft::RollingBuffer;
 using hft::INVALID_SYMBOL_ID;
 
 static constexpr size_t MAX_VENUES  = hft::MAX_VENUES;
@@ -42,8 +41,7 @@ struct SEContext {
     std::array<RollingBuffer<Price, WINDOW_SLOW>,    MAX_BOOKS> flow_buf{};  // signed: +buy, -sell
     std::array<int,                                  MAX_BOOKS> persistence{};  // consecutive ticks above IMBALANCE_THRESHOLD
 
-    // -- symbol intern table ------------------------------------------
-    SymbolTable syms{};
+    // Symbol table is owned by FH; SE looks up via venue state
 
     // -- helpers ------------------------------------------------------
     static bool isFresh(const BookUpdate &u) noexcept {
@@ -102,7 +100,9 @@ struct SEContext {
         const auto vid = upd.venue_id;
         if (vid >= MAX_VENUES) return;
 
-        const SymbolId sid = syms.intern(upd.symbol);
+        const IVenueState *vs_lookup = states[vid];
+        if (!vs_lookup) return;
+        const SymbolId sid = vs_lookup->lookup_symbol(upd.symbol);
         if (sid == INVALID_SYMBOL_ID) return;
 
         const uint32_t idx = hft::book_index(static_cast<uint8_t>(vid), static_cast<uint16_t>(sid));
