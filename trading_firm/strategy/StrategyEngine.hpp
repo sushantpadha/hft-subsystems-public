@@ -1,11 +1,13 @@
 #pragma once
 
+#include "SEContext.hpp"
+#include "hft/fixed_vector.hpp"
+#include "hft/interfaces/execution_listener.hpp"
 #include "hft/interfaces/market_data_sink.hpp"
 #include "hft/interfaces/smart_order_router.hpp"
 #include "hft/interfaces/strategy.hpp"
-#include "SEContext.hpp"
+#include "hft/protocol/ouch_codec.hpp"
 #include <span>
-#include "hft/fixed_vector.hpp"
 
 namespace trading::strategy {
 
@@ -28,22 +30,6 @@ public:
     const SEContext& ctx() const { return ctx_; }
 
     virtual ~StrategyEngine() = default;
-
-    void on_order_accepted(
-        const hft::protocol::ouch42::OrderAcceptedMessage& msg
-    ) override;
-
-    void on_order_executed(
-        const hft::protocol::ouch42::OrderExecutedMessage& msg
-    ) override;
-
-    void on_order_cancelled(
-        const hft::protocol::ouch42::OrderCancelledMessage& msg
-    ) override;
-
-    void on_order_rejected(
-        const hft::protocol::ouch42::OrderRejectedMessage& msg
-    ) override;
 
     void on_order_accepted(
         const hft::protocol::ouch42::OrderAcceptedMessage& msg

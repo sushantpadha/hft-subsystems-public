@@ -10,12 +10,13 @@
 //    then calls sink.on_book_update(slot->build_update(sym, hft::now(), flow)).
 // 4. get_venue_state returns &slot (or nullptr). No more returning `this`.
 
+#include "hft/fixed_vector.hpp"
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/interfaces/market_data_sink.hpp"
-#include "hft/symbol.hpp"
+#include "hft/order_book.hpp"
 #include "hft/protocol/itch_codec.hpp"
 #include "hft/protocol/sequence.hpp"
-#include "hft/order_book.hpp"
+#include "hft/symbol.hpp"
 #include <unordered_map>
 
 #include <memory>
