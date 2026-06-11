@@ -3,7 +3,7 @@
 namespace trading::exec_listener {
 
     void ExecutionReportRouter::add_listener(hft::IExecutionListener& listener) {
-        listeners_.push_back(listener);
+        listeners_.push_back(std::ref(listener));
     }
 
     void ExecutionReportRouter::on_order_accepted(

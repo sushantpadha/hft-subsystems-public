@@ -15,3 +15,11 @@ target_link_libraries(unit_tests PRIVATE
     exchange_md_publisher
 )
 gtest_discover_tests(unit_tests)
+
+add_executable(feed_event_loop_tests test_feed_event_loop.cpp)
+target_link_libraries(feed_event_loop_tests PRIVATE
+    hft_common
+    GTest::gtest_main
+    trading_firm_feed_event_loop
+)
+gtest_discover_tests(feed_event_loop_tests)
