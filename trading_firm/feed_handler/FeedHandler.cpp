@@ -69,7 +69,7 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
 // ! TODO @SuPythony - this VenueSlot uses your hft::OrderBook<> as OrderBook so
 // ! implementing a depth_at method using OrderBook internals is appropriate here
 // ! go ahead broski
-DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
+DepthEntry VenueSlot::depth_at(const Symbol &sym, Side /*side*/, int /*level*/) const {
     const SymbolId sid = symtab_.lookup(sym);
     if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return {0,0};
     return {0,0};
@@ -98,8 +98,8 @@ bool VenueSlot::cancel_order(OrderId id) {
     return books_[orders_syms_[id]].cancel_order(id);
 }
 
-bool VenueSlot::replace_order(OrderId old_id, OrderId new_id,
-                               Price price, Quantity qty) {
+bool VenueSlot::replace_order(OrderId old_id, OrderId new_id, Price price, Quantity qty)
+{
     return books_[orders_syms_[old_id]].replace_order(old_id, new_id, price, qty);
 }
 
@@ -108,63 +108,89 @@ bool VenueSlot::replace_order(OrderId old_id, OrderId new_id,
 FeedHandler::FeedHandler(hft::IMarketDataSink &sink) : sink_(sink) {}
 FeedHandler::~FeedHandler() = default;
 
-const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId id) const {
+const hft::IVenueState *FeedHandler::get_venue_state(hft::VenueId id) const
+{
     for (std::size_t i = 0; i < states_.size(); ++i)
         if (states_[i].venue_id() == id) return &states_[i];
     return nullptr;
 }
 
-// ! AI GEN STUB FOR NOW
-void FeedHandler::handle_packet(const char *data, size_t len,
-                                hft::VenueId venue_id) {
+VenueSlot *FeedHandler::get_or_create_slot(hft::VenueId id)
+{
+    for (std::size_t i = 0; i < states_.size(); ++i)
+        if (states_[i].venue_id() == id) return &states_[i];
+    states_.emplace_back(syms_, id);
+    return &states_.back();
+}
+
+hft::protocol::SeqStatus VenueSlot::observe_seq(uint64_t seq) noexcept
+{
+    auto status = seq_.observe(seq);
+    if (status.kind == hft::protocol::SeqStatus::Kind::Gap) {
+        stale_ = true;
+        good_after_gap_ = 0;
+    } else if (status.kind == hft::protocol::SeqStatus::Kind::Ok && stale_) {
+        if (++good_after_gap_ >= 3) { stale_ = false; good_after_gap_ = 0; }
+    }
+    return status;
+}
+
+Symbol VenueSlot::symbol_for_order(OrderId id) const noexcept {
+    auto it = orders_syms_.find(id);
+    return it != orders_syms_.end() ? symtab_.name(it->second) : Symbol{};
+}
+
+// main shit ----
+void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue_id)
+{
     if (!data || len == 0) return;
 
-    // TODO: find or create VenueSlot — blocked on VenueSlot having a VenueId id_ field
-    VenueSlot *slot = nullptr;
+    VenueSlot *slot = get_or_create_slot(venue_id);
     if (!slot) return;
 
     auto frame = itch::unframe(std::span<const std::byte>{
         reinterpret_cast<const std::byte *>(data), len});
     if (!frame.ok()) return;
 
-    // TODO: seq check — seq_ is private on VenueSlot; expose via method or make public
-    // const auto status = slot->seq_.observe(frame.value().sequence_number);
-    // if (status.kind == Gap)      { slot->set_stale(true); }
-    // else if (status.kind == Dup) { return; }
-    // else if (slot->is_stale())   { /* tick good_after_gap, clear at K=3 */ }
+    auto seq_status = slot->observe_seq(frame.value().sequence_number);
+    if (seq_status.kind == hft::protocol::SeqStatus::Kind::Gap) return;
 
     auto decoded = itch::decode_message(frame.value());
     if (!decoded.ok()) return;
 
-    Symbol        changed_sym{};
+    Symbol        _sym{};
     ExecutionFill flow{};
     bool          changed = false;
 
+    // dispatch based on message type
     std::visit([&](const auto &msg) {
         using Msg = std::decay_t<decltype(msg)>;
+
         if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
-            const Side side = msg.buy_sell_indicator == 'B' ? Side::Buy : Side::Sell;
-            changed_sym = hft::make_symbol(msg.stock);
-            changed = slot->add_order(changed_sym, side,
-                          hft::common::swap64(msg.order_reference_number),
-                          hft::common::swap32(msg.price),
-                          hft::common::swap32(msg.shares));
-        } else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
-            flow    = slot->execute_order(
-                          hft::common::swap64(msg.order_reference_number),
-                          hft::common::swap32(msg.executed_shares));
+            _sym = hft::make_symbol(msg.stock);
+            changed = slot->add_order(_sym,
+                msg.buy_sell_indicator == 'B' ? Side::Buy : Side::Sell,
+                hft::common::swap64(msg.order_reference_number),
+                hft::common::swap32(msg.price),
+                hft::common::swap32(msg.shares)
+            );
+        }
+        else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
+            const OrderId oid = hft::common::swap64(msg.order_reference_number);
+            _sym = slot->symbol_for_order(oid); // before execute (order may be removed)
+            flow    = slot->execute_order(oid, hft::common::swap32(msg.executed_shares));
             changed = flow.valid;
-            // TODO: set changed_sym from OrderRecord once execute_order is wired
-        } else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>) {
-            changed = slot->cancel_order(
-                          hft::common::swap64(msg.order_reference_number)
-                          );
-            // TODO: set changed_sym from OrderRecord once cancel_order is wired
+        }
+        else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>)
+        {
+            const OrderId oid = hft::common::swap64(msg.order_reference_number);
+            _sym = slot->symbol_for_order(oid); // before cancel (order may be removed)
+            changed = slot->cancel_order(oid);
         }
     }, decoded.value());
 
     if (changed)
-        sink_.on_book_update(slot->build_update(changed_sym, hft::now(), flow));
+        sink_.on_book_update(slot->build_update(_sym, hft::now(), flow));
 }
 
 } // namespace trading::feed

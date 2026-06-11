@@ -1,15 +1,5 @@
 #pragma once
 
-// TODO (multi-venue refactor — FeedHandler.cpp):
-// 1. Define VenueSlot : public hft::IVenueState inside FeedHandler.cpp.
-//    It owns: SymbolTable ref, order lookup table, FixedVector<Book>,
-//    SequenceTracker, stale flag. Implements all IVenueState methods.
-// 2. Replace Impl's flat fields with FixedVector<VenueSlot, MAX_VENUES>.
-//    Add get_or_create_slot(VenueId) helper.
-// 3. handle_packet dispatches ITCH messages to slot->add/execute/cancel_order,
-//    then calls sink.on_book_update(slot->build_update(sym, hft::now(), flow)).
-// 4. get_venue_state returns &slot (or nullptr). No more returning `this`.
-
 #include "hft/fixed_vector.hpp"
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/interfaces/market_data_sink.hpp"
@@ -32,7 +22,7 @@ class VenueSlot : public hft::IVenueState
 {
   public:
     VenueSlot(hft::SymbolTable &symtab, VenueId id)
-        : symtab_(symtab), id_(id), stale_(false), seq_{}, books_{}
+        : id_(id), symtab_(symtab), stale_(false)
     {
     }
     ~VenueSlot() override
@@ -57,17 +47,22 @@ class VenueSlot : public hft::IVenueState
 
     virtual void set_stale(bool) override;
 
-  private:
-    hft::SymbolTable &symtab_;
+    // ! public helpers :crying:
+    hft::protocol::SeqStatus observe_seq(uint64_t seq) noexcept;
+    Symbol symbol_for_order(OrderId id) const noexcept;
+    
+private:
+    
+    // data
     VenueId id_;
+    hft::SymbolTable &symtab_; // not owning
     hft::FixedVector<OrderBook, hft::MAX_SYMBOLS> books_{};
     std::unordered_map<OrderId, SymbolId> orders_syms_{}; // ! optimize?
     bool stale_{};
+    uint8_t good_after_gap_{0};
     hft::protocol::SequenceTracker seq_{};
 };
 
-// FeedHandler owns one shared SymbolTable (passed to every VenueSlot).
-// SE calls get_venue_state(vid)->lookup_symbol(sym) — never interns independently.
 class FeedHandler final : public hft::IFeedHandler {
 public:
   explicit FeedHandler(hft::IMarketDataSink &sink);
@@ -78,9 +73,11 @@ public:
 
   void handle_packet(const char *data, size_t len,
                      hft::VenueId venue_id = 0) override;
-  const hft::IVenueState *get_venue_state(hft::VenueId venue_id) const override;
+  const hft::IVenueState *get_venue_state(hft::VenueId) const override;
 
 private:
+  VenueSlot *get_or_create_slot(VenueId);
+
   hft::IMarketDataSink &sink_;
   hft::SymbolTable syms_{};
   hft::FixedVector<VenueSlot, hft::MAX_VENUES> states_{};

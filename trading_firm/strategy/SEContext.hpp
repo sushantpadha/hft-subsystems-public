@@ -40,6 +40,7 @@ struct SEContext {
     std::array<RollingBuffer<Price, WINDOW_SLOW>,    MAX_BOOKS> roll_slow{};
     std::array<RollingBuffer<Price, WINDOW_SLOW>,    MAX_BOOKS> flow_buf{};  // signed: +buy, -sell
     std::array<int,                                  MAX_BOOKS> persistence{};  // consecutive ticks above IMBALANCE_THRESHOLD
+    std::array<Price,                                MAX_BOOKS> baseline_stddev{};
 
     // Symbol table is owned by FH; SE looks up via venue state
 
@@ -125,6 +126,7 @@ struct SEContext {
 
         const Price m = mid(idx);
         roll_fast[idx].update(m);
+        baseline_stddev[idx] = roll_slow[idx].full() ? roll_slow[idx].stddev() : Price{0};
         roll_slow[idx].update(m);
 
         // signed aggressive flow
