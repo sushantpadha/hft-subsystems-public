@@ -73,8 +73,8 @@ struct SEContext {
         const auto &sym = updates[idx].symbol;
         double bid_vol = 0, ask_vol = 0;
         for (int lv = 0; lv < DEPTH_LEVELS; ++lv) {
-            bid_vol += vs->depth_qty(sym, Side::Buy,  lv);
-            ask_vol += vs->depth_qty(sym, Side::Sell, lv);
+            bid_vol += vs->depth_at(sym, Side::Buy,  lv).qty;
+            ask_vol += vs->depth_at(sym, Side::Sell, lv).qty;
         }
         const double total = bid_vol + ask_vol;
         return total > 0.0 ? bid_vol / total : 0.5;
