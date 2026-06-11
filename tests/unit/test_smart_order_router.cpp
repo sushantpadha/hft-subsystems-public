@@ -16,10 +16,6 @@ struct MockVenueClient : public hft::IVenueClient {
         ++send_count;
         return hft::SendResult{hft::SendStatus::Sent};
     }
-     hft::SendResult send(const hft::ReplaceOrder&) override {
-        ++send_count;
-        return hft::SendResult{hft::SendStatus::Sent};
-    }
 };
 
 static hft::ParentOrder make_parent(hft::Quantity qty) {

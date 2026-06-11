@@ -51,22 +51,6 @@ void SmartOrderRouter::route_order(
    
 }
 
-
-void SmartOrderRouter::route_order(
-    const hft::ReplaceOrder& parent,
-    hft::FixedVector<hft::ReplaceOrder, 16>& out_child_orders){
-        for(size_t i =0;i<venue_details_.size();i++){
-        if(venue_details_[i].id==parent.venue_id){
-            venue_details_[i].client->send(parent);
-            break;
-        }
-    }
-    out_child_orders.push_back(parent);
-
-
-}
-
-
 void SmartOrderRouter::add_venue(hft::IVenueClient* venue) {
     if (!venues_.full()) {
             venues_.push_back(venue);
@@ -77,7 +61,7 @@ void SmartOrderRouter::add_venue_details(hft::FixedVector<hft::VenueDetails, 8> 
 }
 
 void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage& msg){
-     total_orders_.fetch_add(msg.minimum_quantity,std::memory_order_relaxed);
+     total_orders_.fetch_add(msg.shares,std::memory_order_relaxed);
 }
    void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
 {
@@ -87,8 +71,7 @@ void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAccep
 
 }
 
-void SmartOrderRouter::on_order_rejected(const hft::protocol::ouch42::OrderRejectedMessage& msg){
-    
+void SmartOrderRouter::on_order_rejected(const hft::protocol::ouch42::OrderRejectedMessage& /*msg*/){
 }
 void SmartOrderRouter::on_order_cancelled(const hft::protocol::ouch42::OrderCancelledMessage& msg)
 {
@@ -107,21 +90,6 @@ double SmartOrderRouter::get_average_slip(){
     return (double)total_slip_.load()/total_orders_.load();
 }
 
-void SmartOrderRouter::on_order_accepted(
-    const hft::protocol::ouch42::OrderAcceptedMessage& msg
-) {(void)msg;}
-
-void SmartOrderRouter::on_order_executed(
-    const hft::protocol::ouch42::OrderExecutedMessage& msg
-) {(void)msg;}
-
-void SmartOrderRouter::on_order_cancelled(
-    const hft::protocol::ouch42::OrderCancelledMessage& msg
-) {(void)msg;}
-
-void SmartOrderRouter::on_order_rejected(
-    const hft::protocol::ouch42::OrderRejectedMessage& msg
-) {(void)msg;}
 
 
 }  // namespace trading::sor
