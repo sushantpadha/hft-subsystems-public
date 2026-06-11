@@ -16,13 +16,6 @@ inline Timestamp now() noexcept {
         .count());
 }
 
-// TODO(students): provide a monotonic now() and a steady-clock conversion helper.
-inline Timestamp now() noexcept {
-    using namespace std::chrono;
-    return Timestamp{static_cast<uint64_t>(
-        duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count())};
-}
-
 inline bool is_fresh(Timestamp stamp, uint64_t threshold_ns) noexcept {
     return (now() - stamp) < threshold_ns;
 }
