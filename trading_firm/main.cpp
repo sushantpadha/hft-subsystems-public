@@ -291,7 +291,7 @@ int main(int argc, char** argv) {
     std::string venue_name{"TCP"};
     hft::FixedVector<hft::VenueDetails, 8> venue_details;
     venue_details[0].client = &venue;
-    venue_details[0].id = 1;
+    venue_details[0].id = 0;
     venue_details[0].ip = exchange_ip.c_str();
     venue_details[0].name =  venue_name.c_str();
     venue_details[0].port = exchange_port;
