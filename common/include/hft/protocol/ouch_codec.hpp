@@ -14,6 +14,7 @@
 #include <variant>
 #include "hft/ouch_42.hpp"
 #include "hft/result.hpp"
+#include "hft/types.hpp"
 
 namespace hft::protocol::ouch42 {
 
@@ -130,6 +131,49 @@ inline Result<AnyOuchMessage> decode_message(std::span<const std::byte> wire) {
         case 'J': { auto r = decode_rejected(body);    if (!r.ok()) return r.error(); return AnyOuchMessage{r.value()}; }
         default: return Error{"unknown OUCH message_type"};
     }
+}
+
+constexpr char to_char(hft::Side s) noexcept {
+    switch (s) {
+        case hft::Side::Buy:  return 'B';
+        case hft::Side::Sell: return 'S';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::CancelReason r) noexcept {
+    switch (r) {
+        case hft::CancelReason::UserRequest: return 'U';
+        case hft::CancelReason::IocExpiry:   return 'I';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::RejectReason r) noexcept {
+    switch (r) {
+        case hft::RejectReason::BadPrice:     return 'B';
+        case hft::RejectReason::SizeLimit:    return 'S';
+        case hft::RejectReason::MarketClosed: return 'C';
+        case hft::RejectReason::UnknownOrder: return 'N';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::LiquidityRole l) noexcept {
+    switch (l) {
+        case hft::LiquidityRole::Maker: return 'A';  
+        case hft::LiquidityRole::Taker: return 'R'; 
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::Capacity c) noexcept {
+    switch (c) {
+        case hft::Capacity::Agency: return 'A';  
+        case hft::Capacity::Principal: return 'P';
+        case hft::Capacity::Other: return 'O'; 
+    }
+    return '?';
 }
 
 }  // namespace hft::protocol::ouch42

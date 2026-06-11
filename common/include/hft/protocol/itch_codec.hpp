@@ -143,4 +143,12 @@ inline Result<AnyItchMessage> decode_message(const FrameView& frame) {
     }
 }
 
+constexpr char to_char(hft::Side s) noexcept {
+    switch (s) {
+        case hft::Side::Buy:  return 'B';
+        case hft::Side::Sell: return 'S';
+    }
+    return '?';
+}
+
 }  // namespace hft::protocol::itch50

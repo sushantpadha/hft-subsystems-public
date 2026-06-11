@@ -15,10 +15,13 @@
 #include <iostream>
 #include <string>
 #include <fstream>
+#include <algorithm>
+#include <array>
 
 #include "matching/MatchingEngine.hpp"
 #include "gateway/OrderEntryGateway.hpp"
 #include "publisher/MarketDataPublisher.hpp"
+#include "hft/endian.hpp"
 
 namespace ouch42 = hft::protocol::ouch42;
 namespace itch50 = hft::protocol::itch50;
@@ -41,22 +44,45 @@ struct PublishingEngine : public hft::IMatchingEngine {
     ) override {
         real.process_order(order, out_result);
 
-        // Convert the OUCH execution report (for the client) into the ITCH
-        // OrderExecuted event (for the market-data feed). ITCH identifies the
-        // resting order by exchange-assigned order_reference_number (from the
-        // accept message), not by the client's user_order_token.
-
         if (out_result.accepted) {
+            const Accept& acc = *out_result.accepted;
             itch50::AddOrderMessage itch_add{};
+
+            itch_add.stock_locate = hft::common::swap16(acc.stock_locate);
+            itch_add.tracking_number = hft::common::swap16(0);
+            hft::common::store_48_bit_ts(itch_add.timestamp, static_cast<uint64_t>(acc.timestamp));
+            itch_add.order_reference_number = hft::common::swap64(acc.order_reference_number);
+            itch_add.buy_sell_indicator = hft::protocol::itch50::to_char(acc.buy_sell_indicator);
+            itch_add.shares = hft::common::swap32(acc.order_quantity);
+            std::copy(acc.symbol.begin(), acc.symbol.end(), itch_add.stock);
+            itch_add.price = hft::common::swap32(static_cast<uint32_t>(acc.price));
             
             pub.publish_add_order(itch_add);
 
-            for (auto out_exec : out_result.executions) {
-                itch50::OrderExecutedMessage itch_exec{};
-                itch_exec.order_reference_number = out_result.accepted->order_reference_number;
-                itch_exec.executed_shares        = out_exec.executed_shares;
-                itch_exec.match_number           = out_exec.match_number;
-                pub.publish_execution(itch_exec);
+            for (const auto& fill : out_result.executions) {
+                if (fill.at_display_price) {
+                    hft::protocol::itch50::OrderExecutedMessage itch_exec{};
+                    itch_exec.stock_locate = hft::common::swap16(fill.stock_locate);
+                    itch_exec.tracking_number = hft::common::swap16(0);
+                    hft::common::store_48_bit_ts(itch_exec.timestamp, static_cast<uint64_t>(fill.timestamp));
+                    itch_exec.order_reference_number = hft::common::swap64(fill.order_reference_number);
+                    itch_exec.executed_shares = hft::common::swap32(fill.shares);
+                    itch_exec.match_number = hft::common::swap64(fill.match_id);
+
+                    pub.publish_execution(itch_exec);
+                } else {
+                    hft::protocol::itch50::OrderExecutedWithPriceMessage itch_exec{};
+                    itch_exec.stock_locate = hft::common::swap16(fill.stock_locate);
+                    itch_exec.tracking_number = hft::common::swap16(0);
+                    hft::common::store_48_bit_ts(itch_exec.timestamp, static_cast<uint64_t>(fill.timestamp));
+                    itch_exec.order_reference_number = hft::common::swap64(fill.order_reference_number);
+                    itch_exec.executed_shares = hft::common::swap32(fill.shares);
+                    itch_exec.match_number = hft::common::swap64(fill.match_id);
+                    itch_exec.printable = 'Y';
+                    itch_exec.execution_price = hft::common::swap32(static_cast<uint32_t>(fill.price));
+
+                    pub.publish_execution_with_price(itch_exec);
+                }
             }
         }
     }
@@ -67,7 +93,18 @@ struct PublishingEngine : public hft::IMatchingEngine {
     ) override {
         real.process_cancel_order(order, out_result);
 
-        //implement cancel order
+        if (out_result.cancelled) {
+            const Cancel& can = *out_result.cancelled;
+            hft::protocol::itch50::OrderCancelMessage itch_can{};
+            
+            itch_can.stock_locate           = hft::common::swap16(can.stock_locate);
+            itch_can.tracking_number        = hft::common::swap16(0);
+            hft::common::store_48_bit_ts(itch_can.timestamp, static_cast<uint64_t>(can.timestamp));
+            itch_can.order_reference_number = hft::common::swap64(can.order_reference_number);
+            itch_can.canceled_shares        = hft::common::swap32(can.canceled_shares);
+            
+            pub.publish_cancellation(itch_can);
+        }
     }
 };
 

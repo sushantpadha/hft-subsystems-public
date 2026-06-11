@@ -5,6 +5,7 @@
 #include "hft/ouch_42.hpp"
 #include "hft/fixed_vector.hpp"
 #include "hft/types.hpp"
+#include "hft/timestamp.hpp"
 
 struct Accept {
     hft::OrderToken user_order_token;
@@ -17,8 +18,9 @@ struct Accept {
     hft::Quantity display_quantity;   
     hft::TimeInForce tif;                 
     bool is_displayed;        
-    hft::Quantity minimum_quantity;    
-    hft::Capacity capacity;           
+    hft::Quantity minimum_quantity;
+    hft::Capacity capacity;     
+    hft::Timestamp timestamp;      
 };
 
 struct Fill {
@@ -30,7 +32,7 @@ struct Fill {
     hft::LiquidityRole role;
     uint64_t match_id;
     bool at_display_price;  
-    hft::TimeInForce tif;
+    hft::Timestamp timestamp; 
 };
 
 struct Cancel {
@@ -39,13 +41,13 @@ struct Cancel {
     uint16_t stock_locate;
     hft::Quantity canceled_shares;
     hft::CancelReason reason;
-    hft::TimeInForce tif; 
+    hft::Timestamp timestamp; 
 };
 
 struct Reject {
     hft::OrderToken user_order_token;
     hft::RejectReason reason;
-    hft::TimeInForce tif;
+    hft::Timestamp timestamp; 
 };
 
 struct MatchResult {
