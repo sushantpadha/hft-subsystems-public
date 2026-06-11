@@ -304,8 +304,15 @@ int main(int argc, char** argv) {
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
     trading::exec_listener::ExecutionReportRouter exec_report_router;
     TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
-    trading::sor::SmartOrderRouter sor;
-    sor.add_venue(&venue);
+    std::string venue_name{"TCP"};
+    hft::FixedVector<hft::VenueDetails, 8> venue_details;
+    venue_details[0].client = &venue;
+    venue_details[0].id = 0;
+    venue_details[0].ip = exchange_ip.c_str();
+    venue_details[0].name =  venue_name.c_str();
+    venue_details[0].port = exchange_port;
+    
+    trading::sor::SmartOrderRouter sor{venue_details};
     trading::strategy::StrategyEngine strategy{sor};
     trading::feed::FeedHandler        feed{strategy};
 
