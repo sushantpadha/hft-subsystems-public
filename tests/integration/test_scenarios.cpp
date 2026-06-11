@@ -40,14 +40,14 @@ TEST(Scenario001, BasicMarketDataToBbo) {
     msg.price                  = swap32(1000100);  // $100.01 (4 implied decimals)
 
     std::array<std::byte, sizeof(msg)> body{};
-    encode_add_order(msg, body);
+    encode_order(msg, body);
 
     std::array<std::byte, 512> datagram{};
     const size_t n = frame('A', body, /*seq=*/1, datagram);
 
     // Deliver to FeedHandler.
     trading::feed::FeedHandler handler(sink);
-    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n);
+    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
 
     ASSERT_TRUE(sink.received)
         << "FeedHandler did not call sink.on_bbo_update — implement handle_packet, "

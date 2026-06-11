@@ -10,6 +10,12 @@ target_link_libraries(trading_firm_sor PUBLIC hft_common)
 add_library(trading_firm_strategy STATIC strategy/StrategyEngine.hpp strategy/StrategyEngine.cpp)
 target_link_libraries(trading_firm_strategy PUBLIC hft_common trading_firm_sor)
 
+add_library(trading_firm_execution_report_router STATIC
+    execution_report_router/ExecutionReportRouter.hpp
+    execution_report_router/ExecutionReportRouter.cpp
+)
+target_link_libraries(trading_firm_execution_report_router PUBLIC hft_common)
+
 add_executable(trading_firm_node main.cpp)
 target_include_directories(trading_firm_node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(trading_firm_node PRIVATE
@@ -18,4 +24,5 @@ target_link_libraries(trading_firm_node PRIVATE
     trading_firm_risk
     trading_firm_sor
     trading_firm_strategy
+    trading_firm_execution_report_router
 )
