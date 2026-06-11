@@ -29,4 +29,12 @@ namespace trading::exec_listener {
             listener.get().on_order_cancelled(msg);
         }
     }
+
+    void ExecutionReportRouter::on_order_rejected(
+        const hft::protocol::ouch42::OrderRejectedMessage& msg
+    ) {
+        for(auto listener : listeners_) {
+            listener.get().on_order_rejected(msg);
+        }
+    }
 }

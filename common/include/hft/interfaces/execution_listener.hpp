@@ -19,6 +19,10 @@ public:
     virtual void on_order_cancelled(
         const hft::protocol::ouch42::OrderCancelledMessage& msg
     ) = 0;
+
+    virtual void on_order_rejected(
+        const hft::protocol::ouch42::OrderRejectedMessage& msg) = 0;
+
 };
 
 }

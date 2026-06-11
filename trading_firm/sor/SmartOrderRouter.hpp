@@ -37,6 +37,10 @@ public:
     void on_order_cancelled(
         const hft::protocol::ouch42::OrderCancelledMessage& msg
     ) override;
+
+    void on_order_rejected(
+        const hft::protocol::ouch42::OrderRejectedMessage& msg
+    ) override;
 };
 
 }  // namespace trading::sor

@@ -26,6 +26,10 @@ namespace trading::exec_listener {
             const hft::protocol::ouch42::OrderCancelledMessage& msg
         ) override;
 
+        void on_order_rejected(
+            const hft::protocol::ouch42::OrderRejectedMessage& msg
+        ) override;
+
     private:
         std::vector<
             std::reference_wrapper<hft::IExecutionListener>
