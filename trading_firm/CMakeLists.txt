@@ -11,7 +11,8 @@ add_library(trading_firm_strategy STATIC
     strategy/SEContext.hpp
     strategy/StrategyEngine.hpp strategy/StrategyEngine.cpp
     strategy/strategies/MomentumStrategy.hpp strategy/strategies/MomentumStrategy.cpp
-    strategy/strategies/MeanReversion.hpp strategy/strategies/MeanReversion.cpp)
+    strategy/strategies/MeanReversion.hpp strategy/strategies/MeanReversion.cpp
+    strategy/strategies/OrderBookImbalance.hpp strategy/strategies/OrderBookImbalance.cpp)
 target_link_libraries(trading_firm_strategy PUBLIC hft_common trading_firm_sor)
 
 add_executable(trading_firm_node main.cpp)

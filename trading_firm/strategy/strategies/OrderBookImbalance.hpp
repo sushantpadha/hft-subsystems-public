@@ -16,6 +16,7 @@ private:
     hft::ISmartOrderRouter* router_{nullptr};
     struct ImbalanceState { bool in_pos{false}; };
     std::array<ImbalanceState, MAX_BOOKS> st_;
+    static constexpr auto DELTA = 100;
     static constexpr auto PERSISTENCE_THRESHOLD = 3;
     static constexpr auto FLOW_MIN = 10;
 public:

@@ -19,7 +19,7 @@ private:
     struct MomState { int8_t prev_sign{0}; bool in_pos{false}; };
     std::array<MomState, MAX_BOOKS> st_;
     static constexpr auto FLOW_MIN = 50;
-    static constexpr auto DELTA = 1;
+    static constexpr auto DELTA = 100;
 public:
     MomentumStrategy(const SEContext& ctx) : ctx_(ctx) {}
     void set_router(hft::ISmartOrderRouter* r) override { router_ = r; }
