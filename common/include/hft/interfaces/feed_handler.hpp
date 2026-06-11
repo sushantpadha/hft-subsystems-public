@@ -32,9 +32,8 @@ public:
     //   sink.on_book_update(slot->build_update(sym, hft::now(), flow));
     virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const = 0;
 
-    // level 0 = top of book. Empty level returns 0 qty / Price{}.
-    virtual Quantity depth_qty(const Symbol &, Side, int level) const = 0;
-    virtual Price    depth_price(const Symbol &, Side, int level) const = 0;
+    // general call; depth_qty and depth_price are just aliases
+    virtual DepthEntry depth_at(const Symbol &, Side, int level) const = 0;
 
     // ---- book write (FH calls these via non-const ptr; SE cannot) -------
     // ! all these signatures mirror hat in order_book.hpp with symbol added
