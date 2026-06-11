@@ -9,7 +9,7 @@
 
 namespace trading::strategy {
 
-class StrategyEngine : public hft::IMarketDataSink {
+class StrategyEngine : public hft::IMarketDataSink, public hft::IExecutionListener {
 private:
     hft::ISmartOrderRouter& sor_;
     hft::FixedVector<hft::IStrategy*, 8> strategies_;
@@ -28,6 +28,38 @@ public:
     const SEContext& ctx() const { return ctx_; }
 
     virtual ~StrategyEngine() = default;
+
+    void on_order_accepted(
+        const hft::protocol::ouch42::OrderAcceptedMessage& msg
+    ) override;
+
+    void on_order_executed(
+        const hft::protocol::ouch42::OrderExecutedMessage& msg
+    ) override;
+
+    void on_order_cancelled(
+        const hft::protocol::ouch42::OrderCancelledMessage& msg
+    ) override;
+
+    void on_order_rejected(
+        const hft::protocol::ouch42::OrderRejectedMessage& msg
+    ) override;
+
+    void on_order_accepted(
+        const hft::protocol::ouch42::OrderAcceptedMessage& msg
+    ) override;
+
+    void on_order_executed(
+        const hft::protocol::ouch42::OrderExecutedMessage& msg
+    ) override;
+
+    void on_order_cancelled(
+        const hft::protocol::ouch42::OrderCancelledMessage& msg
+    ) override;
+
+    void on_order_rejected(
+        const hft::protocol::ouch42::OrderRejectedMessage& msg
+    ) override;
 
     void on_book_update(const hft::BookUpdate& update) override;
 };

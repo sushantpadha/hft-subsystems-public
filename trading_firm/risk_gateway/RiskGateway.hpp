@@ -2,6 +2,10 @@
 
 #include "hft/interfaces/risk_gateway.hpp"
 #include "hft/types.hpp"
+#include "hft/endian.hpp"
+#include <chrono>
+#include <string>
+
 
 namespace trading::risk {
 
