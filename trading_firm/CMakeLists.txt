@@ -1,6 +1,9 @@
 add_library(trading_firm_feed_handler STATIC feed_handler/FeedHandler.hpp feed_handler/FeedHandler.cpp)
 target_link_libraries(trading_firm_feed_handler PUBLIC hft_common)
 
+add_library(trading_firm_feed_event_loop STATIC feed_handler/FeedEventLoop.hpp feed_handler/FeedEventLoop.cpp)
+target_link_libraries(trading_firm_feed_event_loop PUBLIC hft_common)
+
 add_library(trading_firm_risk STATIC risk_gateway/RiskGateway.hpp risk_gateway/RiskGateway.cpp)
 target_link_libraries(trading_firm_risk PUBLIC hft_common)
 
