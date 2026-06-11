@@ -50,7 +50,7 @@ MatchingEngine::MatchingEngine(const std::vector<std::string>& symbols){
     }
 }
 
-void MatchingEngine::do_enter(hft::Side S, 
+bool MatchingEngine::do_enter(hft::Side S, 
                 hft::OrderId ref, 
                 hft::Price P, 
                 hft::Quantity Q, 
@@ -95,7 +95,7 @@ void MatchingEngine::do_enter(hft::Side S,
         a.price = P;
         a.order_quantity = Q;
         out_result.accepted = a;
-        return;
+        return qty_left > 0;
     }
     
     while(qty_left > 0){
@@ -131,28 +131,7 @@ void MatchingEngine::do_enter(hft::Side S,
     a.price = P;
     a.order_quantity = Q;
     out_result.accepted = a;
-    return;
-}
-
-void MatchingEngine::do_cancel(const char* token, 
-                hft::Quantity cancel_qty, 
-                MatchResult& out_result){
-    auto it = token_to_id_.find(std::string(token,14));
-
-    if(it == token_to_id_.end()) return;
-
-    OrderRef ref = it->second;
-    auto& book = books_[ref.book_idx];
-
-    bool ok = book.cancel_order(ref.id);
-    if(!ok) return;
-    token_to_id_.erase(it);
-
-    Cancel c{};
-    std::memcpy(c.user_order_token.data(),token,14);
-    c.order_reference_number = ref.id;
-    c.canceled_shares = cancel_qty;
-    out_result.cancelled = c; 
+    return qty_left > 0;
 }
 
 void MatchingEngine::process_order(
@@ -188,19 +167,59 @@ void MatchingEngine::process_order(
     out_result.clear();
     auto idx = find_sym(mix(symbol_int(order.stock)));
     auto ref = next_order_ref_++;
-    do_enter(to_side(order.buy_sell_indicator),
-            ref,
-            to_price(order.price),
-            hft::common::swap32(order.shares),
-            order.user_order_token,
-            idx,
-            books_[idx],
-            out_result);
+    auto side = to_side(order.buy_sell_indicator);
+
+    bool rested;
+    {
+        std::lock_guard<std::mutex> lk(book_locks_[idx].m);
+        rested = do_enter(side,
+                ref,
+                to_price(order.price),
+                hft::common::swap32(order.shares),
+                order.user_order_token,
+                idx,
+                books_[idx],
+                out_result);
+    }
+
+    if(rested){
+        std::lock_guard<std::mutex> lk(token_mtx_);
+        token_to_id_[std::string(order.user_order_token,14)] = {ref,idx,side};
+    }
 }
 
 void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, MatchResult& out_result){
     out_result.clear();
-    do_cancel(order.user_order_token,hft::common::swap32(order.shares),out_result);
+    std::string key(order.user_order_token,14);
+
+    OrderRef r;
+    {
+        std::lock_guard<std::mutex> lk(token_mtx_);
+        auto it = token_to_id_.find(key);
+        if(it == token_to_id_.end()) return;
+        r = it->second;
+    }
+
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lk(book_locks_[r.book_idx].m);
+        ok = books_[r.book_idx].cancel_order(r.id);
+    }
+
+    if(!ok) return;
+
+    {
+        std::lock_guard<std::mutex> lk(token_mtx_);
+        token_to_id_.erase(key);
+    }
+
+    Cancel c{};
+    std::memcpy(c.user_order_token.data(),order.user_order_token,14);
+    c.order_reference_number = r.id;
+    c.canceled_shares = hft::common::swap32(order.shares);
+    c.reason = hft::CancelReason::UserRequest;
+
+    out_result.cancelled = c;
 }
 
 }  // namespace exchange::matching

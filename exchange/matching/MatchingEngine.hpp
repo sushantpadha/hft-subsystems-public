@@ -1,5 +1,7 @@
 #pragma once
 
+#include<atomic>
+#include<mutex> 
 #include <unordered_map>
 #include <string>
 #include "hft/order_book.hpp"
@@ -26,9 +28,13 @@ private:
     static constexpr size_t N = 256;
     std::vector<uint64_t> keys_{symbols};
 
+    struct alignas(64) PaddedMutex { std::mutex m; };
+    std::vector<PaddedMutex> book_locks_{symbols};
+    std::mutex token_mtx_;
+
     std::vector<hft::OrderBook<N>> books_{symbols};
-    uint64_t next_match_id_{1000000};
-    uint64_t next_order_ref_{500000};
+    std::atomic<uint64_t> next_match_id_{1000000};
+    std::atomic<uint64_t> next_order_ref_{500000};
 
     struct OrderRef{
         hft::OrderId id;
@@ -38,7 +44,7 @@ private:
 
     std::unordered_map<std::string,OrderRef> token_to_id_;
 
-    void do_enter(hft::Side S,
+    bool do_enter(hft::Side S,
                   hft::OrderId ref,
                   hft::Price P,
                   hft:: Quantity Q,
@@ -46,10 +52,6 @@ private:
                   size_t book_idx,
                   hft::OrderBook<N>& book,
                   MatchResult& out_result);
-
-    void do_cancel(const char* token, 
-                hft::Quantity cancel_qty, 
-                MatchResult& out_result);
 
 
 public:

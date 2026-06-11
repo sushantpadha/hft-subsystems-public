@@ -4,6 +4,10 @@
 #include "hft/endian.hpp"
 #include <cstring>
 #include <cstdio>
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <string>
 
 using namespace exchange::matching;
 using namespace hft::protocol::ouch42;
@@ -13,14 +17,14 @@ using hft::common::swap32;
 // MatchResult OUTPUT (Accept/Fill) is now host-order semantic structs — assert directly.
 static EnterOrderMessage make_order(char side, uint32_t shares, uint32_t price,
                                     const char* stock8 = "AAPL    ") {
-    static int seq = 0;
+    static std::atomic<int> seq{0};               // atomic: make_order is called from many threads
     EnterOrderMessage o{};
     o.message_type = 'O';
     o.buy_sell_indicator = side;
     o.shares = swap32(shares);
     o.price  = swap32(price);
     std::memcpy(o.stock, stock8, 8);
-    std::snprintf(o.user_order_token, 14, "TOK%010d", seq++);
+    std::snprintf(o.user_order_token, 14, "TOK%010d", seq.fetch_add(1));
     return o;
 }
 
@@ -106,4 +110,60 @@ TEST(MatchingEngineTest, DifferentSymbolsDoNotCross) {
     engine.process_order(make_order('S', 10, 10000, "MSFT    "), result);  // MSFT sell
     ASSERT_EQ(result.executions.size(), 1u);
     EXPECT_EQ(result.executions[0].shares, 10u);
+}
+
+// Cancel must remove a resting order: after cancelling a resting bid, a crossing
+// sell finds nothing to trade against. Exercises the token map + split-lock path.
+TEST(MatchingEngineTest, CancelRemovesRestingOrder) {
+    MatchingEngine engine{{"AAPL"}};
+    MatchResult result;
+
+    // Rest a buy at 10000.
+    auto buy = make_order('B', 10, 10000);
+    engine.process_order(buy, result);
+    ASSERT_TRUE(result.accepted.has_value());
+
+    // Cancel it by token (shares 0 = full cancel).
+    CancelOrderMessage cancel{};
+    cancel.message_type = 'X';
+    std::memcpy(cancel.user_order_token, buy.user_order_token, 14);
+    cancel.shares = swap32(0);
+    engine.process_cancel_order(cancel, result);
+    ASSERT_TRUE(result.cancelled.has_value());
+
+    // The bid is gone: a sell that WOULD have crossed it must not execute.
+    engine.process_order(make_order('S', 10, 10000), result);
+    EXPECT_TRUE(result.executions.empty());
+}
+
+// Smoke test: many threads hammering process_order on DIFFERENT symbols must not
+// race, deadlock, or crash, and every order must be accepted. Stresses the
+// per-instrument locks, atomic counters, and the shared token map.
+TEST(MatchingEngineTest, ConcurrentDifferentSymbolsNoRace) {
+    constexpr int T = 8, ITERS = 2000;
+    std::vector<std::string> syms;
+    for (int t = 0; t < T; ++t) {
+        std::string s = "SYM" + std::to_string(t);
+        s.resize(8, ' ');                       // pad to the 8-byte stock field
+        syms.push_back(s);
+    }
+    MatchingEngine engine{syms};
+
+    std::atomic<int> accepts{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < T; ++t) {
+        threads.emplace_back([&, t] {
+            for (int k = 0; k < ITERS; ++k) {
+                MatchResult r;                  // per-call result (not shared)
+                engine.process_order(
+                    make_order((k & 1) ? 'B' : 'S', 10, 10000 + (k % 50),
+                               syms[t].c_str()),
+                    r);
+                if (r.accepted.has_value()) accepts.fetch_add(1);
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+
+    EXPECT_EQ(accepts.load(), T * ITERS);       // all accepted, no crash/deadlock
 }
