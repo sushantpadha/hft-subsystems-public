@@ -35,6 +35,7 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
                 parent.side = hft::Side::Buy;
                 parent.limit_price = u.ask_price+DELTA;
                 hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+                std::cout << "Placing Buy Order for " << std::string(u.symbol.data(), u.symbol.size()) << " at price " << parent.limit_price << "\n";
                 router_->route_order(parent, out_child_orders);
             }
             st_[idx].in_pos = true;
@@ -48,6 +49,7 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
                 parent.side = hft::Side::Sell;
                 parent.limit_price = u.bid_price-DELTA;
                 hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+                std::cout << "Placing Sell Order for " << std::string(u.symbol.data(), u.symbol.size()) << " at price " << parent.limit_price << "\n";
                 router_->route_order(parent, out_child_orders);
             }
             st_[idx].in_pos = true;
