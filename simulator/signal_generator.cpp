@@ -6,10 +6,19 @@
 // inject_* functions; everything else — VenueStream, baseline book, noise
 // ticks, CLI parsing — is provided infrastructure.
 //
+// ---------------------------------------------------------------------------
+// instead of fabricating ITCH directly,
+// the generator behaves like a firm-side agent. It maintains a live view of
+// the exchange book via a FeedHandler (read side) and injects each signal by
+// sending REAL orders to the exchange over OUCH (write side). The exchange's
+// matching engine + MD publisher then emit the resulting ITCH that strategies
+// detect. The inject_* bodies are GRADED (AGENTS.md) and left to the student.
+// ---------------------------------------------------------------------------
+//
 // Usage:
 //   signal_generator --signal <imbalance|xvenue|momentum|mean_reversion>
 //                    [--decoy] [--ip 127.0.0.1] [--base-port 12345]
-//                    [--gap-ms <N>] [--loop]
+//                    [--exchange-port 9001] [--gap-ms <N>] [--loop]
 //
 // Wire format: MoldUDP-lite frames over UDP (same as scenario_player and
 //              feed_publisher). Venue A = base_port, Venue B = base_port+1.
@@ -19,8 +28,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <random>
@@ -29,10 +40,22 @@
 #include <unordered_map>
 #include <vector>
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include "hft/endian.hpp"
 #include "hft/itch_50.hpp"
+#include "hft/net/tcp.hpp"
 #include "hft/net/udp.hpp"
+#include "hft/ouch_42.hpp"
 #include "hft/protocol/itch_codec.hpp"
+#include "hft/protocol/ouch_codec.hpp"
+#include "hft/interfaces/feed_handler.hpp"
+#include "hft/interfaces/market_data_sink.hpp"
+#include "hft/interfaces/venue.hpp"
+
+#include "feed_handler/FeedHandler.hpp"
 
 using namespace hft::protocol::itch50;
 using namespace hft::common;
@@ -40,15 +63,26 @@ using Clock = std::chrono::steady_clock;
 
 // ---------------------------------------------------------------------------
 // Provided infrastructure — do not modify
+// (Several helpers below are unused under Plan B but kept intact; marked
+//  [[maybe_unused]] so the strict -Werror build stays clean.)
 // ---------------------------------------------------------------------------
 
-static uint32_t to_ticks(double price) {
+[[maybe_unused]] static uint32_t to_ticks(double price) {
     return static_cast<uint32_t>(std::round(price * 10000.0));
 }
 
-static void pad_symbol(char* dest, const std::string& sym) {
+[[maybe_unused]] static void pad_symbol(char* dest, const std::string& sym) {
     std::memset(dest, ' ', 8);
     std::memcpy(dest, sym.c_str(), std::min<size_t>(sym.size(), 8));
+}
+
+// Convert a symbol string ("ABC") into the space-padded hft::Symbol the
+// domain types use. (Plan B helper — pure plumbing.)
+static hft::Symbol to_symbol(const std::string& s) {
+    hft::Symbol out{};
+    out.fill(' ');
+    std::memcpy(out.data(), s.c_str(), std::min<size_t>(s.size(), out.size()));
+    return out;
 }
 
 struct BookOrder {
@@ -179,7 +213,7 @@ struct Config {
 
 // Publish a symmetric two-sided book with `depth` levels each side.
 // bid_top / ask_top are the best bid/ask prices; levels step by `tick`.
-static void publish_baseline(VenueStream& vs, const std::string& sym,
+[[maybe_unused]] static void publish_baseline(VenueStream& vs, const std::string& sym,
                               double bid_top, double ask_top,
                               double tick, int depth, uint32_t qty_per_level) {
     for (int i = 0; i < depth; ++i)
@@ -200,189 +234,337 @@ static void run_noise(VenueStream& vs, const std::string& sym, double mid,
 }
 
 // ---------------------------------------------------------------------------
-// Groups 3 & 4: implement the four functions below.
+// Plan B node plumbing — NOT graded, AI-allowed (build wiring / networking
+// infrastructure per AGENTS.md Exception 2).
+// ---------------------------------------------------------------------------
+
+// A do-nothing market-data sink. The agent reads depth through
+// FeedHandler::get_venue_state(), not through this callback, so it is empty.
+struct NullSink : public hft::IMarketDataSink {
+    void on_book_update(const hft::BookUpdate&) override {}
+};
+
+// Minimal OUCH-over-TCP order sender. Mirrors TcpVenueClient in
+// trading_firm/main.cpp, but without the RiskGateway / exec-report plumbing,
+// since this tool only needs to push orders onto the wire.
+struct OuchVenueClient : public hft::IVenueClient {
+    int      fd_{-1};
+    bool     connected_{false};
+    uint64_t next_token_{100000};
+
+    OuchVenueClient(const std::string& ip, int port) {
+        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd_ < 0) return;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port   = htons(static_cast<uint16_t>(port));
+        ::inet_pton(AF_INET, ip.c_str(), &addr.sin_addr);
+        if (::connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            std::cerr << "[signal_generator] OUCH connect to " << ip << ":" << port
+                      << " failed — is the exchange running?\n";
+            ::close(fd_);
+            fd_ = -1;
+            return;
+        }
+        connected_ = true;
+        std::cout << "[signal_generator] OUCH connected to " << ip << ":" << port << "\n";
+    }
+
+    ~OuchVenueClient() { if (fd_ >= 0) ::close(fd_); }
+
+    OuchVenueClient(const OuchVenueClient&)            = delete;
+    OuchVenueClient& operator=(const OuchVenueClient&) = delete;
+
+    // Next unique 14-char OUCH order token.
+    std::string make_token() {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%014llu",
+                      static_cast<unsigned long long>(next_token_++));
+        return std::string(buf, 14);
+    }
+
+    // Send an EnterOrder and RETURN its token (empty string on failure) so the
+    // caller can cancel/replace it later. This is what inject_* should call.
+    std::string send_order(const hft::ChildOrder& order) {
+        if (!connected_) return {};
+
+        const std::string token = make_token();
+        hft::protocol::ouch42::EnterOrderMessage msg{};
+        msg.message_type = 'O';
+        std::memcpy(msg.user_order_token, token.data(), 14);
+        msg.buy_sell_indicator = (order.side == hft::Side::Buy) ? 'B' : 'S';
+        msg.shares             = swap32(order.quantity);
+        std::memcpy(msg.stock, order.symbol.data(), 8);
+        msg.price              = swap32(static_cast<uint32_t>(order.price));
+        msg.time_in_force      = swap32(99999u);  // GTC (price crossing drives the sweep)
+        msg.display            = 'Y';
+        msg.capacity           = 'O';
+        msg.intermarket_sweep  = 'N';
+        msg.minimum_quantity   = 0;
+        msg.cross_type         = 'N';
+        msg.customer_type      = 'N';
+
+        std::array<std::byte, sizeof(msg)> buf{};
+        hft::protocol::ouch42::encode_enter_order(msg, buf);
+        if (!hft::net::write_all(fd_, buf)) return {};
+        return token;
+    }
+
+    // Cancel a previously sent order by token. shares = 0 cancels the remainder.
+    // (No encode_cancel_order in the codec, so we frame CancelOrderMessage 'X'
+    //  directly — the struct is POD and the gateway reads it the same way.)
+    void cancel(const std::string& token, uint32_t shares = 0) {
+        if (!connected_ || token.size() < 14) return;
+        hft::protocol::ouch42::CancelOrderMessage msg{};
+        msg.message_type = 'X';
+        std::memcpy(msg.user_order_token, token.data(), 14);
+        msg.shares = swap32(shares);
+        std::array<std::byte, sizeof(msg)> buf{};
+        std::memcpy(buf.data(), &msg, sizeof(msg));
+        hft::net::write_all(fd_, buf);
+    }
+
+    // IVenueClient contract: thin wrapper over send_order.
+    hft::SendResult send(const hft::ChildOrder& order) override {
+        return send_order(order).empty() ? hft::SendResult{hft::SendStatus::Disconnected}
+                                         : hft::SendResult{hft::SendStatus::Sent};
+    }
+};
+
+// Everything an inject_* function needs: where to send orders (client_a/_b),
+// where to read live book depth (feed + venue ids), and the run parameters.
+struct InjectCtx {
+    OuchVenueClient*                  client_a{};   // concrete: exposes send_order + cancel
+    OuchVenueClient*                  client_b{};   // only used by xvenue
+    const trading::feed::FeedHandler* feed{};
+    hft::VenueId                      venue_a{1};
+    hft::VenueId                      venue_b{2};
+    std::string                       sym;
+    int                               gap_ms{50};
+    bool                              decoy{false};
+    std::mt19937*                     rng{};
+};
+
+// ---------------------------------------------------------------------------
+// Groups 3 & 4: implement the four functions below — GRADED, your own work.
 //
-// Each function receives:
-//   vs_a     — VenueStream for Venue A (always used)
-//   vs_b     — VenueStream for Venue B (xvenue only; ignore for others)
-//   sym      — the instrument symbol
-//   gap_ms   — the difficulty knob: how long the latency window is open
-//   decoy    — if true, plant the surface pattern but do NOT follow through
-//   rng      — shared random engine for any noise you need to add
+// Reading live depth (NOTE: FeedHandler::get_venue_state is still a Group 1
+// stub that returns nullptr — null-check it, and coordinate with Group 1
+// before you rely on depth reads):
+//   const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+//   st->bbo(sym);  st->depth_qty(sym, hft::Side::Buy, level);  st->depth_price(...);
 //
-// Wire format reminder:
-//   Add passive order  — call vs.add_order(side, price, qty, sym)
-//   Aggressive sweep   — call vs.aggressive(side, qty)
-//   Cancel by label    — call vs.cancel(label)
-//   Sleep N ms         — std::this_thread::sleep_for(std::chrono::milliseconds(N))
+// Sending an order (this is how you inject under Plan B):
+//   hft::ChildOrder c{};
+//   c.symbol = /*Symbol*/;  c.side = hft::Side::Buy;  c.price = /*ticks*/;
+//   c.quantity = /*shares*/; c.tif = hft::TimeInForce::Day; c.venue_id = ctx.venue_a;
+//   ctx.client_a->send(c);                 // TimeInForce::Ioc for an aggressive sweep
+//
+// Sleep N ms:  std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 // ---------------------------------------------------------------------------
 
 // 1. Order-book imbalance (README §Signal Event Designs §1)
 //
 // Required sequence:
-//   a) Publish baseline book (already done before this call).
-//   b) Emit baseline noise for ~200 ms so the book looks live.
-//   c) Add large bid orders to tilt bid_vol / (bid_vol + ask_vol) above 0.70
-//      for at least K=3 consecutive updates. This fires the signal.
-//   d) Wait gap_ms (the latency window — a correct strategy buys here).
-//   e) Emit an aggressive buy sweep that lifts the best ask(s), moving the BBO
-//      up by 2–3 ticks. This is the payoff the strategy is trying to capture.
+//   a) Baseline liquidity must exist on the exchange (decide who seeds it).
+//   b) Send large passive BID orders to tilt bid_vol / (bid_vol + ask_vol)
+//      above 0.70 for at least K=3 consecutive updates. This fires the signal.
+//   c) Wait gap_ms (the latency window — a correct strategy buys here).
+//   d) Send an aggressive BUY that lifts the best ask(s), moving the BBO up by
+//      2–3 ticks. This is the payoff the strategy is trying to capture.
 //
-// Decoy variant: at step (c), add the large bids, wait ~30 ms, then CANCEL
-// them before the sweep. The imbalance spikes then collapses with no price move.
-// A naive detector that fired on the spike alone is now long with no payoff.
-static void inject_imbalance(VenueStream& vs_a, VenueStream& /*vs_b*/,
-                              const std::string& sym, int gap_ms, bool decoy,
-                              std::mt19937& rng) {
-    // TODO(group3,group4): implement the imbalance signal injection.
-    // See the required sequence in the comment above and the event timeline
-    // in README §Signal Event Designs §1 (t=0–250 ms for ABC).
-    static_cast<void>(vs_a); static_cast<void>(sym);
-    static_cast<void>(gap_ms); static_cast<void>(decoy); static_cast<void>(rng);
+// Decoy variant: at step (b), add the large bids, wait ~30 ms, then CANCEL them
+// before the sweep. The imbalance spikes then collapses with no price move.
+static void inject_imbalance(InjectCtx& ctx) {
+    const hft::Symbol sym = to_symbol(ctx.sym);
+    constexpr int TOP_N = 3;
+    const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+    if (!st) {
+        std::cerr << "[imbalance] get_venue_state() is null — Group 1 has not yet "
+                     "implemented depth reads; cannot size the signal.\n";
+        return;
+    }
+    hft::Quantity bid_vol = 0, ask_vol = 0;
+    for (int lvl = 0; lvl < TOP_N; ++lvl) {
+        bid_vol += st->depth_qty(sym, hft::Side::Buy,  lvl);
+        ask_vol += st->depth_qty(sym, hft::Side::Sell, lvl);
+    }
+    const hft::Price best_bid = st->bbo(sym).bid_price;
+    const hft::Price best_ask = st->bbo(sym).ask_price;
+    hft::Quantity x = (bid_vol == 0) ? 1 : bid_vol;
+    while (3 * x <= 7 * ask_vol) x *= 2;
+    const hft::Quantity extra = (x > bid_vol) ? (x - bid_vol) : 0;
+
+    if(extra>0){
+        hft::ChildOrder big_bid{};
+        big_bid.symbol   = sym;
+        big_bid.side     = hft::Side::Buy;
+        big_bid.price    = best_bid;
+        big_bid.quantity = extra;
+        big_bid.tif      = hft::TimeInForce::Day;
+        big_bid.venue_id = ctx.venue_a;
+        const std::string bid_token = ctx.client_a->send_order(big_bid);
+
+        if (ctx.decoy) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            ctx.client_a->cancel(bid_token);
+            return;
+        }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
+
+    const hft::Quantity sweep_qty =
+        st->depth_qty(sym, hft::Side::Sell, 0) + st->depth_qty(sym, hft::Side::Sell, 1);
+    hft::ChildOrder sweep{};
+    sweep.symbol   = sym;
+    sweep.side     = hft::Side::Buy;
+    sweep.price    = best_ask + 300; 
+    sweep.quantity = (sweep_qty == 0) ? 10 : sweep_qty;
+    sweep.tif      = hft::TimeInForce::Ioc;
+    sweep.venue_id = ctx.venue_a;
+    ctx.client_a->send_order(sweep);
 }
 
 // 2. Cross-venue latency arbitrage (README §Signal Event Designs §2)
 //
-// Required sequence (two venues — vs_a = lead, vs_b = lag):
-//   a) Both venues start at the same BBO (already published as baseline).
-//   b) At t=0: on Venue A, an informed buyer sweeps the ask and adds new bids/asks
-//      at higher prices — Venue A reprices to the new level immediately.
-//   c) Venue B stays stale at the old price for exactly gap_ms.
-//      During this window: A.bid > B.ask (the dislocation). A correct strategy
-//      buys B at the stale ask and profits when B catches up.
-//   d) After gap_ms: reprice Venue B to match Venue A. The dislocation closes.
+// Required sequence (ctx.client_a = lead venue, ctx.client_b = lag venue):
+//   a) Both venues start at the same BBO.
+//   b) On Venue A, trade to reprice up immediately (aggressive buy + new quotes).
+//   c) Leave Venue B untouched for gap_ms so A.bid > B.ask (the dislocation).
+//   d) After gap_ms, reprice Venue B to match. The dislocation closes.
 //
 // Decoy variant: make A reprice on a single tiny one-lot print, then snap back
 // within a few ms — no real information, B should not follow.
-static void inject_xvenue(VenueStream& vs_a, VenueStream& vs_b,
-                           const std::string& sym, int gap_ms, bool decoy,
-                           std::mt19937& rng) {
-    // TODO(group3,group4): implement the cross-venue arbitrage signal.
-    // See the required sequence above and the event timeline in README
-    // §Signal Event Designs §2 (t=0–30 ms for XYZ).
-    // Hint: the --gap-ms flag maps directly to the 30 ms window in the README.
-    static_cast<void>(vs_a); static_cast<void>(vs_b); static_cast<void>(sym);
-    static_cast<void>(gap_ms); static_cast<void>(decoy); static_cast<void>(rng);
+static void inject_xvenue(InjectCtx& ctx) {
+    // TODO: GRADED — implement the cross-venue arbitrage signal.
+    // README §Signal Event Designs §2 (XYZ). gap_ms maps to the 30 ms window.
+    (void)ctx;
 }
 
 // 3. Momentum (README §Signal Event Designs §3a)
 //
 // Required sequence:
-//   a) Publish a deep ask-side book (many price levels above the current ask)
-//      so the trend has room to run (already done as baseline).
-//   b) Every ~20 ms, emit one aggressive buy that sweeps the current best ask
+//   a) A deep ask-side book must exist so the trend has room to run.
+//   b) Every ~gap_ms, send one aggressive BUY that sweeps the current best ask
 //      (one tick's worth of qty). The BBO lifts one tick per step.
-//   c) Continue for at least 10 steps (≈ +10 ticks from start).
-//      A robust strategy detects the fast-MA / slow-MA cross early and buys in.
+//   c) Continue for at least 10 steps (≈ +10 ticks), backed by sustained flow.
 //
-// Decoy variant (momentum_fakeout): run 2–3 aggressive buy steps normally,
-// then stop and do nothing — no continuation. A naive trend-follower buys in
-// but there is no follow-through to capture.
-static void inject_momentum(VenueStream& vs_a, VenueStream& /*vs_b*/,
-                             const std::string& sym, int gap_ms, bool decoy,
-                             std::mt19937& rng) {
-    // TODO(group3,group4): implement the momentum signal.
-    // See the required sequence above and the event timeline in README
-    // §Signal Event Designs §3a (MOM, t=0–200 ms, 10 steps).
-    // The gap_ms parameter controls the inter-step interval — a smaller gap
-    // means the strategy must detect the trend earlier to still profit.
-    static_cast<void>(vs_a); static_cast<void>(sym);
-    static_cast<void>(gap_ms); static_cast<void>(decoy); static_cast<void>(rng);
+// Decoy variant: run 2–3 aggressive buy steps, then stop — no continuation.
+static void inject_momentum(InjectCtx& ctx) {
+    // TODO: GRADED — implement the momentum signal.
+    // README §Signal Event Designs §3a (MOM, 10 steps).
+    (void)ctx;
 }
 
 // 4. Mean reversion (README §Signal Event Designs §3b)
 //
 // Required sequence:
-//   a) Publish a thin, symmetric book around a stable mid (already done).
-//   b) Emit baseline noise for ~100 ms so the mid looks stable.
-//   c) One large aggressive buy sweeps multiple ask levels, jolting the mid
-//      upward by 8–10 ticks. This is the spike to fade.
-//   d) Wait gap_ms (a correct strategy sells short near the spike top here).
-//   e) Refill ask liquidity back near the original BBO (add_order calls).
-//      The mid reverts toward the pre-spike level. The strategy covers short.
+//   a) A thin, symmetric book around a stable mid must exist.
+//   b) One large aggressive BUY sweeps multiple ask levels, jolting the mid
+//      up by 8–10 ticks. This is the spike to fade.
+//   c) Wait gap_ms (a correct strategy sells short near the spike top).
+//   d) Refill ask liquidity near the original BBO (passive sell orders) so the
+//      mid reverts. The strategy covers short.
 //
-// Contrast with momentum: identical surface pattern (mid just jumped), but
-// the correct action here is to SELL, not buy. The distinguishing feature is
-// that the move is thin and one-off with no follow-on aggressive flow.
-static void inject_mean_reversion(VenueStream& vs_a, VenueStream& /*vs_b*/,
-                                   const std::string& sym, int gap_ms, bool decoy,
-                                   std::mt19937& rng) {
-    // TODO(group3,group4): implement the mean-reversion signal.
-    // See the required sequence above and the event timeline in README
-    // §Signal Event Designs §3b (REV, t=100–150 ms).
-    // Key: the spike must be followed by liquidity refill, not by more aggression.
-    static_cast<void>(vs_a); static_cast<void>(sym);
-    static_cast<void>(gap_ms); static_cast<void>(decoy); static_cast<void>(rng);
+// Contrast with momentum: identical surface pattern, but thin/one-off with no
+// follow-on flow — the correct action is to SELL, not buy.
+static void inject_mean_reversion(InjectCtx& ctx) {
+    // TODO: GRADED — implement the mean-reversion signal.
+    // README §Signal Event Designs §3b (REV). Spike must be followed by a
+    // liquidity refill, not by more aggression.
+    (void)ctx;
 }
 
 // ---------------------------------------------------------------------------
-// Provided — main entry point
+// Provided — main entry point (Plan B wiring)
 // ---------------------------------------------------------------------------
 
 int main(int argc, char** argv) {
     Config cfg;
+    int exchange_port = 9001;   // OUCH order-entry port (Venue A); Venue B = +1
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if      (a == "--signal"    && i+1 < argc) cfg.signal    = argv[++i];
-        else if (a == "--ip"        && i+1 < argc) cfg.ip        = argv[++i];
-        else if (a == "--base-port" && i+1 < argc) cfg.base_port = std::stoi(argv[++i]);
-        else if (a == "--gap-ms"    && i+1 < argc) cfg.gap_ms    = std::stoi(argv[++i]);
-        else if (a == "--decoy")                    cfg.decoy     = true;
-        else if (a == "--loop")                     cfg.loop      = true;
+        if      (a == "--signal"        && i+1 < argc) cfg.signal    = argv[++i];
+        else if (a == "--ip"            && i+1 < argc) cfg.ip        = argv[++i];
+        else if (a == "--base-port"     && i+1 < argc) cfg.base_port = std::stoi(argv[++i]);  // ITCH feed-in port (Venue A)
+        else if (a == "--exchange-port" && i+1 < argc) exchange_port = std::stoi(argv[++i]);
+        else if (a == "--gap-ms"        && i+1 < argc) cfg.gap_ms    = std::stoi(argv[++i]);
+        else if (a == "--decoy")                        cfg.decoy     = true;
+        else if (a == "--loop")                         cfg.loop      = true;
     }
 
     if (cfg.signal.empty()) {
         std::cerr << "Usage: signal_generator --signal <imbalance|xvenue|momentum|mean_reversion>\n"
                      "                        [--decoy] [--ip 127.0.0.1] [--base-port 12345]\n"
-                     "                        [--gap-ms <N>] [--loop]\n";
+                     "                        [--exchange-port 9001] [--gap-ms <N>] [--loop]\n";
         return 1;
     }
 
     std::mt19937 rng{std::random_device{}()};
 
-    VenueStream vs_a{cfg.ip, cfg.base_port};
-    VenueStream vs_b{cfg.ip, cfg.base_port + 1};
+    // --- write side: OUCH order senders (one per venue) ---
+    OuchVenueClient client_a{cfg.ip, exchange_port};
+    OuchVenueClient client_b{cfg.ip, exchange_port + 1};  // only used by xvenue
 
-    std::cout << "[signal_generator] signal=" << cfg.signal
-              << " gap_ms=" << cfg.gap_ms
-              << (cfg.decoy ? " [DECOY]" : "")
-              << "  venue_A=" << cfg.ip << ":" << cfg.base_port
-              << "  venue_B=" << cfg.ip << ":" << (cfg.base_port + 1) << "\n";
+    // --- read side: FeedHandler fed from the exchange's ITCH feed ---
+    NullSink sink;
+    trading::feed::FeedHandler feed{sink};
 
-    auto run_once = [&]() {
-        vs_a.reset();
-        vs_b.reset();
-
-        if (cfg.signal == "imbalance") {
-            // ABC: 100.01/100.02 BBO, 3-level book, 10 shares per level
-            publish_baseline(vs_a, "ABC", 100.01, 100.02, 0.01, 3, 10);
-            inject_imbalance(vs_a, vs_b, "ABC", cfg.gap_ms, cfg.decoy, rng);
-
-        } else if (cfg.signal == "xvenue") {
-            // XYZ: 50.00/50.01 BBO on both venues
-            publish_baseline(vs_a, "XYZ", 50.00, 50.01, 0.01, 2, 10);
-            publish_baseline(vs_b, "XYZ", 50.00, 50.01, 0.01, 2, 10);
-            inject_xvenue(vs_a, vs_b, "XYZ", cfg.gap_ms, cfg.decoy, rng);
-
-        } else if (cfg.signal == "momentum") {
-            // MOM: 100.00/100.01 BBO, deep ask side (11 levels) for the trend to run
-            publish_baseline(vs_a, "MOM", 100.00, 100.01, 0.01, 11, 10);
-            inject_momentum(vs_a, vs_b, "MOM", cfg.gap_ms, cfg.decoy, rng);
-
-        } else if (cfg.signal == "mean_reversion") {
-            // REV: 100.00/100.01 BBO, thin book (5 shares per level)
-            publish_baseline(vs_a, "REV", 100.00, 100.01, 0.01, 10, 5);
-            inject_mean_reversion(vs_a, vs_b, "REV", cfg.gap_ms, cfg.decoy, rng);
-
-        } else {
-            std::cerr << "[signal_generator] Unknown signal: " << cfg.signal << "\n";
+    // Background receive loop(s) keep the FeedHandler's book current.
+    // NOTE: the feed thread writes the book while an inject_* reads it from the
+    // main thread — a data race. It's harmless today (get_venue_state is a
+    // nullptr stub) but must be made safe (single-writer / locking) once Group 1
+    // implements depth reads.
+    std::atomic<bool> stop{false};
+    auto feed_loop = [&](uint16_t port, hft::VenueId vid) {
+        hft::net::UdpReceiver rx{port};
+        if (!rx.is_valid()) {
+            std::cerr << "[signal_generator] failed to bind ITCH feed port " << port << "\n";
             return;
         }
+        rx.set_timeout_ms(100);
+        std::array<std::byte, 1500> buf{};
+        while (!stop.load(std::memory_order_relaxed)) {
+            auto r = rx.recv(buf);
+            if (!r.ok()) continue;  // timeout / transient
+            feed.handle_packet(reinterpret_cast<const char*>(buf.data()), r.value(), vid);
+        }
+    };
 
+    std::thread feed_a{feed_loop, static_cast<uint16_t>(cfg.base_port), hft::VenueId{1}};
+    std::thread feed_b;
+    if (cfg.signal == "xvenue")
+        feed_b = std::thread{feed_loop, static_cast<uint16_t>(cfg.base_port + 1), hft::VenueId{2}};
+
+    std::cout << "[signal_generator] signal=" << cfg.signal
+              << " gap_ms=" << cfg.gap_ms << (cfg.decoy ? " [DECOY]" : "")
+              << "  OUCH->" << cfg.ip << ":" << exchange_port
+              << "  ITCH feed :" << cfg.base_port << "\n";
+
+    InjectCtx ctx{};
+    ctx.client_a = &client_a;
+    ctx.client_b = &client_b;
+    ctx.feed     = &feed;
+    ctx.venue_a  = hft::VenueId{1};
+    ctx.venue_b  = hft::VenueId{2};
+    ctx.gap_ms   = cfg.gap_ms;
+    ctx.decoy    = cfg.decoy;
+    ctx.rng      = &rng;
+
+    auto run_once = [&]() {
+        if      (cfg.signal == "imbalance")      { ctx.sym = "ABC"; inject_imbalance(ctx); }
+        else if (cfg.signal == "xvenue")         { ctx.sym = "XYZ"; inject_xvenue(ctx); }
+        else if (cfg.signal == "momentum")       { ctx.sym = "MOM"; inject_momentum(ctx); }
+        else if (cfg.signal == "mean_reversion") { ctx.sym = "REV"; inject_mean_reversion(ctx); }
+        else { std::cerr << "[signal_generator] Unknown signal: " << cfg.signal << "\n"; return; }
         std::cout << "[signal_generator] Done.\n";
     };
 
     do { run_once(); } while (cfg.loop);
+
+    stop.store(true, std::memory_order_relaxed);
+    if (feed_a.joinable()) feed_a.join();
+    if (feed_b.joinable()) feed_b.join();
     return 0;
 }

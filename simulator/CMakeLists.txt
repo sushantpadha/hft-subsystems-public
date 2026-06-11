@@ -1,2 +1,4 @@
 add_executable(signal_generator signal_generator.cpp)
-target_link_libraries(signal_generator PRIVATE hft_common)
+find_package(Threads REQUIRED)
+target_include_directories(signal_generator PRIVATE ${CMAKE_SOURCE_DIR}/trading_firm)
+target_link_libraries(signal_generator PRIVATE hft_common trading_firm_feed_handler Threads::Threads)
