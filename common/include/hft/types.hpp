@@ -6,8 +6,10 @@
 namespace hft {
 
 using Symbol   = std::array<char, 8>;
+using OrderToken = std::array<char, 14>;
 using Price    = int64_t;
 using Quantity = uint32_t;
+using Capacity = uint32_t;
 using OrderId  = uint64_t;
 
 enum class Side : uint8_t {
@@ -23,6 +25,19 @@ enum class TimeInForce : uint8_t {
 enum class VerdictKind : uint8_t {
     Accept,
     Reject,
+};
+
+enum class LiquidityRole : uint8_t {
+    Maker,
+    Taker
+};
+
+enum class CancelReason : uint8_t {
+    UserRequest,
+};
+
+enum class RejectReason : uint8_t {
+    BadPrice,
 };
 
 using VenueId = uint8_t;

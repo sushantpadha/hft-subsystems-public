@@ -4,12 +4,52 @@
 
 #include "hft/ouch_42.hpp"
 #include "hft/fixed_vector.hpp"
+#include "hft/types.hpp"
+
+struct Accept {
+    hft::OrderToken user_order_token;
+    hft::OrderId order_reference_number;
+    uint16_t stock_locate;
+    hft::Side buy_sell_indicator;
+    hft::Symbol symbol;
+    hft::Price price;
+    hft::Quantity order_quantity;     
+    hft::Quantity display_quantity;   
+    hft::TimeInForce tif;                 
+    bool is_displayed;        
+    hft::Quantity minimum_quantity;    
+    hft::Capacity capacity;           
+};
+
+struct Fill {
+    hft::OrderToken user_order_token;
+    hft::OrderId order_reference_number;
+    uint16_t stock_locate;
+    hft::Quantity shares;
+    hft::Price price;
+    hft::LiquidityRole role;
+    uint64_t match_id;
+    bool at_display_price;  
+};
+
+struct Cancel {
+    hft::OrderToken user_order_token;
+    hft::OrderId order_reference_number;
+    uint16_t stock_locate;
+    hft::Quantity canceled_shares;
+    hft::CancelReason reason;
+};
+
+struct Reject {
+    hft::OrderToken user_order_token;
+    hft::RejectReason reason;
+};
 
 struct MatchResult {
-    std::optional<hft::protocol::ouch42::OrderAcceptedMessage> accepted{};
-    std::optional<hft::protocol::ouch42::OrderCancelledMessage> cancelled{};
-    std::optional<hft::protocol::ouch42::OrderRejectedMessage> rejected{};
-    hft::FixedVector<hft::protocol::ouch42::OrderExecutedMessage,64> executions{};
+    std::optional<Accept> accepted{};
+    std::optional<Cancel> cancelled{};
+    std::optional<Reject> rejected{};
+    hft::FixedVector<Fill, 64> executions{};
 
     void clear() noexcept {
         accepted.reset();
@@ -31,11 +71,6 @@ public:
 
     virtual void process_cancel_order(
         const protocol::ouch42::CancelOrderMessage& order,
-        MatchResult& out_result
-    ) = 0;
-
-    virtual void process_replace_order(
-        const protocol::ouch42::ReplaceOrderMessage& order,
         MatchResult& out_result
     ) = 0;
 };

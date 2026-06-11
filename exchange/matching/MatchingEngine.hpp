@@ -41,12 +41,6 @@ public:
         const hft::protocol::ouch42::CancelOrderMessage& order,
         MatchResult& out_result
     ) override;
-
-    void process_replace_order(
-        const hft::protocol::ouch42::ReplaceOrderMessage& order,
-        MatchResult& out_result
-    ) override;
-
 };
 
 }  // namespace exchange::matching

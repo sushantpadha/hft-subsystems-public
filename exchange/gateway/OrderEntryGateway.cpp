@@ -75,18 +75,7 @@ void OrderEntryGateway::handle(hft::SocketHandle&& conn) {
             MatchResult out_result;
             engine_.process_cancel_order(r.value(), out_result);
             if (!send_result(conn, out_result)) break;
-
-        } else if (msg_type == 'U') {
-            //receive replace message
-            std::array<std::byte, sizeof(hft::protocol::ouch42::ReplaceOrderMessage)-1> body{};
-            if (!hft::net::read_exact(conn.get(), body)) break;
-            auto r = hft::protocol::ouch42::decode_replace_order(body);
-            if (!r.ok()) break;
             
-            MatchResult out_result;
-            engine_.process_replace_order(r.value(), out_result);            
-            if (!send_result(conn, out_result)) break;
-
         } else break;
     }
 }

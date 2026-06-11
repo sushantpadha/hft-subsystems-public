@@ -101,8 +101,7 @@ template <typename T>
 concept OrderMessage = std::is_same_v<T, AddOrderMessage>
                         || std::is_same_v<T, OrderExecutedMessage>
                         || std::is_same_v<T, OrderCancelMessage>
-                        || std::is_same_v<T, OrderExecutedWithPriceMessage>
-                        || std::is_same_v<T, OrderReplaceMessage>;
+                        || std::is_same_v<T, OrderExecutedWithPriceMessage>;
 
 template<OrderMessage T>
 inline size_t encode_order(const T& msg, std::span<std::byte> out) {

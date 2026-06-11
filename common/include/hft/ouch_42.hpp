@@ -31,18 +31,6 @@ namespace hft::protocol::ouch42 {
         uint32_t shares;            // Quantity to cancel, 0 = cancel entire remaining quantity
     };
 
-    // Replace Order ('U')
-    struct ReplaceOrderMessage {
-        char message_type;          // 'U'
-        char existing_token[14];    // Original user order token
-        char replacement_token[14]; // New user order token
-        uint32_t shares;
-        uint32_t price;
-        uint32_t time_in_force;
-        char display;
-        uint32_t minimum_quantity;
-    };
-
     // OUCH Outbound (Exchange -> Client) Messages
 
     // System Event ('S')

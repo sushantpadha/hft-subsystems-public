@@ -95,17 +95,6 @@ namespace hft::protocol::itch50 {
         uint32_t canceled_shares;
     };
 
-    // Order Replace Message ('U')
-    struct OrderReplaceMessage {
-        uint16_t stock_locate;
-        uint16_t tracking_number;
-        uint8_t timestamp[6];
-        uint64_t original_order_reference_number;
-        uint64_t new_order_reference_number;
-        uint32_t shares;
-        uint32_t price;
-    };
-
 #pragma pack(pop)
 
 }
