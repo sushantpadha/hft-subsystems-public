@@ -15,6 +15,7 @@
 #include "hft/itch_50.hpp"
 #include "hft/result.hpp"
 #include "hft/endian.hpp"
+#include "hft/types.hpp"
 
 namespace hft::protocol::itch50 {
 
@@ -101,8 +102,7 @@ template <typename T>
 concept OrderMessage = std::is_same_v<T, AddOrderMessage>
                         || std::is_same_v<T, OrderExecutedMessage>
                         || std::is_same_v<T, OrderCancelMessage>
-                        || std::is_same_v<T, OrderExecutedWithPriceMessage>
-                        || std::is_same_v<T, OrderReplaceMessage>;
+                        || std::is_same_v<T, OrderExecutedWithPriceMessage>;
 
 template<OrderMessage T>
 inline size_t encode_order(const T& msg, std::span<std::byte> out) {
@@ -142,6 +142,14 @@ inline Result<AnyItchMessage> decode_message(const FrameView& frame) {
         default:
             return Error{"unknown ITCH message_type"};
     }
+}
+
+constexpr char to_char(hft::Side s) noexcept {
+    switch (s) {
+        case hft::Side::Buy:  return 'B';
+        case hft::Side::Sell: return 'S';
+    }
+    return '?';
 }
 
 }  // namespace hft::protocol::itch50

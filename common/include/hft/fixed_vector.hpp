@@ -80,6 +80,21 @@ public:
         return &storage_[size_++];
     }
 
+    constexpr bool insert(std::size_t pos, const T& val){
+        if(size_ >= N || pos > size_) [[unlikely]] return false;
+        for(std::size_t j = size_; j > pos; --j) storage_[j] = storage_[j-1];
+        storage_[pos] = val;
+        ++size_;
+        
+        return true;
+    }
+
+    constexpr void erase(std::size_t pos){
+        if(pos >= size_) [[unlikely]] return;
+        for(std::size_t j = pos; j+1 < size_; ++j) storage_[j] = storage_[j+1];
+        --size_;
+    }
+
     /**
      * Removes an element by swapping it with the last element and popping.
      * O(1) complexity, but does not preserve order.

@@ -32,6 +32,7 @@ public:
     virtual ExecutionFill execute_order(OrderId order_id, Quantity qty) = 0; // reduces order quantity by qty, removes if 0
     virtual bool replace_order(OrderId old_order_id, OrderId new_order_id, Price new_price, Quantity new_qty) = 0;
 
+    virtual OrderId front_order_id(Side side) = 0;
     virtual BBO get_bbo() = 0;
 };
 
