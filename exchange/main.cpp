@@ -36,7 +36,7 @@ struct PublishingEngine : public hft::IMatchingEngine {
     exchange::matching::MatchingEngine real;
     exchange::publisher::MarketDataPublisher& pub;
 
-    explicit PublishingEngine(exchange::publisher::MarketDataPublisher& p, const std::vector<std::string>& symbols) : pub(p), real(symbols) {}
+    explicit PublishingEngine(exchange::publisher::MarketDataPublisher& p, const std::vector<std::string>& symbols) : real(symbols), pub(p) {}
 
     void process_order(
         const ouch42::EnterOrderMessage& order,

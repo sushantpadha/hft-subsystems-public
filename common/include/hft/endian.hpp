@@ -72,7 +72,7 @@ namespace hft::common {
                (static_cast<uint64_t>(bytes[5]));
     }
 
-    void store_48_bit_ts(uint8_t out[6], uint64_t ns) {
+    inline void store_48_bit_ts(uint8_t out[6], uint64_t ns) {
         out[0] = static_cast<uint8_t>(ns >> 40);
         out[1] = static_cast<uint8_t>(ns >> 32);
         out[2] = static_cast<uint8_t>(ns >> 24);
