@@ -111,7 +111,7 @@ struct TcpVenueClient : public hft::IVenueClient {
                       static_cast<unsigned long long>(order.cancel_order));
         std::memcpy(msg.user_order_token, token_buf, 14);
         msg.message_type ='X';
-        msg.shares = order.shares;
+        msg.shares = swap32( order.shares);
        
         char reject_reason{};
         // if (!risk_.validate_order(msg, &reject_reason)) {
@@ -121,7 +121,7 @@ struct TcpVenueClient : public hft::IVenueClient {
         // }
 
         std::array<std::byte, sizeof(msg)> buf{};
-        encode_cancel_order(msg, buf);
+        hft::protocol::ouch42::encode_cancel_order(msg, buf);
 
         std::lock_guard lock{send_mu_};
         if (!hft::net::write_all(fd_, buf)) {
@@ -133,20 +133,61 @@ struct TcpVenueClient : public hft::IVenueClient {
 
 
 
-    hft::SendResult send(const hft::ChildOrder& order) override {
+    hft::SendResult send(const hft::ReplaceOrder& order) override {
+        if (!connected_)
+            return {hft::SendStatus::Disconnected};
+
+        ReplaceOrderMessage msg{};
+  
+
+        // Build 14-char token from child_id (format into a larger scratch buffer
+        // then copy, because the %llu format can be wider than 14 chars).
+        char token_buf[24];
+        std::snprintf(token_buf, sizeof(token_buf), "%014llu", static_cast<unsigned long long>(order.new_id));
+        std::memcpy(msg.replacement_token, token_buf, 14);
+        std::snprintf(token_buf, sizeof(token_buf), "%014llu", static_cast<unsigned long long>(order.original_id));
+        std::memcpy(msg.existing_token, token_buf, 14);
+
+        msg.shares = swap32(order.shares);
+        msg.message_type = 'U';
+        msg.time_in_force = swap32(order.time_in_force);
+        msg.price = swap32(order.price);
+        msg.display = 'Y';
+        msg.minimum_quantity = swap32(order.minimum_quantity);
+        
+
+        // char reject_reason{};
+        // if (!risk_.validate_order(msg, &reject_reason)) {
+        //     std::cerr << "[venue_client] Risk REJECTED order (reason="
+        //               << reject_reason << ")\n";
+        //     return {hft::SendStatus::QueueFull};
+        // }
+
+        std::array<std::byte, sizeof(msg)> buf{};
+        encode_replace_order(msg, buf);
+
+        std::lock_guard lock{send_mu_};
+        if (!hft::net::write_all(fd_, buf)) {
+            std::cerr << "[venue_client] write_all failed\n";
+            return {hft::SendStatus::Disconnected};
+        }
+        return {hft::SendStatus::Sent};
+    }
+
+      hft::SendResult send(const hft::ChildOrder& order) override {
         if (!connected_)
             return {hft::SendStatus::Disconnected};
 
         EnterOrderMessage msg{};
-        msg.message_type = 'O';
+       
 
         // Build 14-char token from child_id (format into a larger scratch buffer
         // then copy, because the %llu format can be wider than 14 chars).
         char token_buf[24];
         std::snprintf(token_buf, sizeof(token_buf), "%014llu",
-                      static_cast<unsigned long long>(next_token_++));
+                      static_cast<unsigned long long>(order.child_id));
         std::memcpy(msg.user_order_token, token_buf, 14);
-
+        msg.message_type='O';
         msg.buy_sell_indicator = (order.side == hft::Side::Buy) ? 'B' : 'S';
         msg.shares             = swap32(order.quantity); //! Quantity is now uint32_t directly
         std::memcpy(msg.stock, order.symbol.data(), 8); //! Symbol is now std::array<char,8> directly
@@ -177,6 +218,8 @@ struct TcpVenueClient : public hft::IVenueClient {
         return {hft::SendStatus::Sent};
     }
 
+
+
 private:
     void recv_loop() {
         std::array<std::byte, 1> type_buf{};
@@ -195,7 +238,7 @@ private:
             } else if (type == 'E') {
                 std::array<std::byte, sizeof(OrderExecutedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
-                auto r = decode_executed(body);
+                auto r = hft::protocol::ouch42::decode_executed(body);
                 if (r.ok())
                     std::cout << "[venue_client] Executed: token="
                               << std::string_view(r.value().user_order_token, 14)
@@ -206,7 +249,7 @@ private:
             } else if (type == 'C') {
                 std::array<std::byte, sizeof(OrderCancelledMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
-                auto r = decode_cancelled(body);
+                auto r = hft::protocol::ouch42::decode_cancelled(body);
                 if (r.ok())
                     std::cout << "[venue_client] Cancelled: token="
                               << std::string_view(r.value().user_order_token, 14) << "\n";
@@ -214,7 +257,7 @@ private:
             } else if (type == 'J') {
                 std::array<std::byte, sizeof(OrderRejectedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
-                auto r = decode_rejected(body);
+                auto r = hft::protocol::ouch42::decode_rejected(body);
                 if (r.ok())
                     std::cerr << "[venue_client] Rejected: reason="
                               << r.value().reject_reason << "\n";

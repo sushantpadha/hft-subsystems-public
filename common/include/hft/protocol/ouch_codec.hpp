@@ -39,8 +39,7 @@ inline Result<OrderAcceptedMessage> decode_accepted(std::span<const std::byte> b
 }
 
 inline Result<OrderExecutedMessage> decode_executed(std::span<const std::byte> body) {
-    if (body.size() < sizeof(OrderExecutedMessage) - 1)
-        return Error{"OrderExecutedMessage body too short"};
+    if (body.size() < sizeof(OrderExecutedMessage) - 1) return Error{"OrderExecutedMessage body too short"};
     OrderExecutedMessage msg{};
     msg.message_type = 'E';
     std::memcpy(reinterpret_cast<char*>(&msg) + 1, body.data(), sizeof(msg) - 1);
@@ -74,6 +73,12 @@ inline size_t encode_enter_order(const EnterOrderMessage& msg, std::span<std::by
 }
 
 inline size_t encode_cancel_order(const CancelOrderMessage& msg, std::span<std::byte> out){
+    if (out.size() < sizeof(msg)) return 0;
+    std::memcpy(out.data(), &msg, sizeof(msg));
+    return sizeof(msg);
+}
+
+inline size_t encode_replace_order(const ReplaceOrderMessage& msg, std::span<std::byte> out){
     if (out.size() < sizeof(msg)) return 0;
     std::memcpy(out.data(), &msg, sizeof(msg));
     return sizeof(msg);

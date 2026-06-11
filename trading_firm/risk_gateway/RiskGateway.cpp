@@ -38,7 +38,7 @@ bool RiskGateway::validate_order(
 
 
     int32_t order_price = hft::common::swap32(order.price);
-    int64_t reference_price = reference_price_.ticks;
+    int64_t reference_price = reference_price_;
     int64_t band = reference_price * collar_bps_ / 10000;
 
     if(reference_price != 0 &&

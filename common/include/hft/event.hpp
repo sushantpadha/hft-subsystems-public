@@ -61,9 +61,19 @@ struct ChildOrder {
 
 struct CancelOrder{
     OrderId cancel_order{};
-    OrderId order_id{};
     VenueId venue_id{};
-    int shares{};
+    uint32_t shares{};
+};
+
+struct ReplaceOrder{
+    OrderId original_id{};
+    VenueId venue_id{};
+    OrderId new_id{};
+    uint32_t shares{};
+    uint32_t price{};
+    uint32_t time_in_force{};
+    char display{};
+    uint32_t minimum_quantity{};
 };
 
 
