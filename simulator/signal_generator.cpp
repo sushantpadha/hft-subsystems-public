@@ -386,8 +386,8 @@ static void inject_imbalance(InjectCtx& ctx) {
     }
     hft::Quantity bid_vol = 0, ask_vol = 0;
     for (int lvl = 0; lvl < TOP_N; ++lvl) {
-        bid_vol += st->depth_qty(sym, hft::Side::Buy,  lvl);
-        ask_vol += st->depth_qty(sym, hft::Side::Sell, lvl);
+        bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
+        ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
     }
     const hft::Price best_bid = st->bbo(sym).bid_price;
     const hft::Price best_ask = st->bbo(sym).ask_price;
@@ -415,11 +415,11 @@ static void inject_imbalance(InjectCtx& ctx) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 
     const hft::Quantity sweep_qty =
-        st->depth_qty(sym, hft::Side::Sell, 0) + st->depth_qty(sym, hft::Side::Sell, 1);
+        st->depth_at(sym, hft::Side::Sell, 0).qty + st->depth_at(sym, hft::Side::Sell, 1).qty;
     hft::ChildOrder sweep{};
     sweep.symbol   = sym;
     sweep.side     = hft::Side::Buy;
-    sweep.price    = best_ask + 300; 
+    sweep.price    = best_ask + 300;
     sweep.quantity = (sweep_qty == 0) ? 10 : sweep_qty;
     sweep.tif      = hft::TimeInForce::Ioc;
     sweep.venue_id = ctx.venue_a;
