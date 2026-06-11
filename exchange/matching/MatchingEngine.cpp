@@ -13,6 +13,7 @@ uint64_t symbol_int(const char* stock){
 }
 
 uint64_t mix(uint64_t k){
+    k ^= k >> 32;
     return (k * 0x9E3779B97F4A7C15ull) >> 32; 
 }
 

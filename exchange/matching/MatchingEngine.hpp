@@ -16,12 +16,12 @@ namespace exchange::matching {
 
 class MatchingEngine : public hft::IMatchingEngine {
 private:
-    const size_t symbols = 256;
-    const size_t mask = 255;
+    const size_t symbols = 2048;
+    const size_t mask = 2047;
     std::vector<uint64_t> keys_{symbols};
 
-    std::vector<hft::FixedVector<LimitOrder, 512>> bids{256};
-    std::vector<hft::FixedVector<LimitOrder, 512>> asks{256};
+    std::vector<hft::FixedVector<LimitOrder, 512>> bids{symbols};
+    std::vector<hft::FixedVector<LimitOrder, 512>> asks{symbols};
     uint64_t next_match_id_{1000000};
     uint64_t next_order_ref_{500000};
 
