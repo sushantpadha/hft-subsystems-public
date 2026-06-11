@@ -42,6 +42,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "execution_report_router/ExecutionReportRouter.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
@@ -62,15 +63,17 @@ static void on_signal(int) { g_stop = 1; }
 // ---------------------------------------------------------------------------
 struct TcpVenueClient : public hft::IVenueClient {
     trading::risk::RiskGateway& risk_;
+    trading::exec_listener::ExecutionReportRouter& exec_report_router_;
     int          fd_{-1};
     bool         connected_{false};
     uint64_t     next_token_{100000};
     std::mutex   send_mu_;
     std::thread  recv_thread_;
 
+
     TcpVenueClient(trading::risk::RiskGateway& risk,
-                   const std::string& ip, int port)
-        : risk_(risk)
+                   const std::string& ip, int port, trading::exec_listener::ExecutionReportRouter& exec_report_router)
+        : risk_(risk), exec_report_router_(exec_report_router)
     {
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) { std::cerr << "[venue_client] socket() failed\n"; return; }
@@ -299,13 +302,9 @@ int main(int argc, char** argv) {
    
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port};
-    venue_clients[0].client = &venue;
-    venue_clients[0].id = 1;
-    venue_clients[0].name="Tcp venue client";
-    venue_clients[0].port = signal_port;
-    venue_clients[0].ip = exchange_ip.c_str();
-    trading::sor::SmartOrderRouter sor{venue_clients};
+    trading::exec_listener::ExecutionReportRouter exec_report_router;
+    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
+    trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine strategy{sor};
     trading::feed::FeedHandler        feed{strategy};
