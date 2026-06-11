@@ -4,7 +4,7 @@ namespace trading::sor {
 
 void SmartOrderRouter::route_order(
     const hft::ParentOrder& parent,
-    hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8>& out_child_orders
+    hft::FixedVector<hft::ChildOrder, 16>& out_child_orders //! was EnterOrderMessage,8
 ) {
     // TODO(group3): Implement smart order routing (see README §1, subsystem 3).
     //
@@ -13,9 +13,8 @@ void SmartOrderRouter::route_order(
     //   2. CHOOSE a venue for each child from `venues_` (one IVenueClient per
     //      venue; venues are registered via add_venue()).
     //   3. CHOOSE passive vs. aggressive placement per child.
-    //   4. Build an OUCH EnterOrderMessage 'O' for each child (big-endian:
-    //      swap32 shares/price), give each a unique user_order_token using
-    //      next_token_id_, and push it into out_child_orders.
+    //   4. Build a ChildOrder for each child (symbol, side, price, qty, tif,
+    //      venue_id, child_id from next_token_id_++) and push into out_child_orders.
     //   5. Dispatch each child to its venue via venues_[i]->send(child).
     //
     // Track child-order status from execution reports and compute basic metrics

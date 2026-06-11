@@ -23,7 +23,7 @@ public:
 
     void route_order(
         const hft::ParentOrder& parent,
-        hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8>& out_child_orders
+        hft::FixedVector<hft::ChildOrder, 16>& out_child_orders //! was EnterOrderMessage,8 — wrong type
     ) override;
 
     void on_order_accepted(

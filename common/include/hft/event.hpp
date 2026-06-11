@@ -35,20 +35,28 @@ struct ReplaceOrderEvent {
 
 struct BookUpdate {
     Symbol symbol{};
-};
-
-struct BboUpdate {
-    Symbol symbol{};
     Price bid_price{};
     Quantity bid_size{};
     Price ask_price{};
     Quantity ask_size{};
 
-    friend bool operator==(const BboUpdate&, const BboUpdate&) = default;
+    Price last_trade_price{};
+    Quantity last_trade_qty{}; // >0 if E, else ==0
+    Side aggressor_side{}; // refers to incoming side if E else meaningless
+
+    VenueId venue_id{};
+    bool has_gap{false}; // sequence gap unrecovered (K=3 contiguous seqs not yet seen)
+    uint64_t recv_ns{0}; // hft::now()
 };
 
-struct MarketSnapshot {
-    BboUpdate bbo;
+struct ChildOrder {
+    OrderId child_id{};
+    Symbol symbol{};
+    Side side{};
+    Price price{};
+    Quantity quantity{};
+    TimeInForce tif{};
+    VenueId venue_id{};
 };
 
 struct OrderRequest {
@@ -72,6 +80,16 @@ struct FillReport {
     Price avg_price{};
 };
 
+enum class SendStatus : uint8_t {
+    Sent,
+    QueueFull,
+    Disconnected,
+};
+
+struct SendResult {
+    SendStatus status{};
+};
+
 using MarketEvent = std::variant<
     AddOrderEvent,
     CancelOrderEvent,
@@ -85,7 +103,6 @@ using SystemEvent = std::variant<
     ExecuteOrderEvent,
     ReplaceOrderEvent,
     BookUpdate,
-    BboUpdate,
     OrderRequest,
     RiskVerdict,
     FillReport

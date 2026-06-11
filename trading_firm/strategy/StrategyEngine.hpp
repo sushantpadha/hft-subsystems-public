@@ -14,9 +14,6 @@ public:
     StrategyEngine(hft::ISmartOrderRouter& sor);
     virtual ~StrategyEngine() = default;
 
-    void on_book_update(const hft::BookUpdate& book) override;
-    void on_bbo_update(const hft::BboUpdate& bbo) override;
-
     void on_order_accepted(
         const hft::protocol::ouch42::OrderAcceptedMessage& msg
     ) override;
@@ -32,6 +29,8 @@ public:
     void on_order_rejected(
         const hft::protocol::ouch42::OrderRejectedMessage& msg
     ) override;
+
+    void on_book_update(const hft::BookUpdate& update) override; //! removed stale on_bbo_update (BboUpdate gone)
 };
 
 }  // namespace trading::strategy
