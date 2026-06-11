@@ -14,8 +14,6 @@ namespace trading::strategy {
 
 class MomentumStrategy : public hft::IStrategy {
 private:
-    hft::Symbol known_[MAX_SYMBOLS];
-    std::size_t symbol_count{0};
     const SEContext& ctx_;
     hft::ISmartOrderRouter* router_{nullptr};
     struct MomState { int8_t prev_sign{0}; bool in_pos{false}; };
