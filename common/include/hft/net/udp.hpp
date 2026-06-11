@@ -9,6 +9,7 @@
 #include <span>
 #include <string_view>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -57,6 +58,17 @@ public:
     }
 
     bool is_valid() const noexcept { return fd_.is_valid(); }
+
+    // Raw file descriptor — needed to register this socket with an event loop
+    // (epoll_ctl / poll). Returns -1 if the socket failed to open/bind.
+    int fd() const noexcept { return fd_.get(); }
+
+    // Make recv() non-blocking (for epoll/poll-driven sockets).
+    bool set_nonblocking() {
+        int flags = ::fcntl(fd_.get(), F_GETFL, 0);
+        if (flags < 0) return false;
+        return ::fcntl(fd_.get(), F_SETFL, flags | O_NONBLOCK) == 0;
+    }
 
     // Set a receive timeout in milliseconds (0 = block indefinitely).
     void set_timeout_ms(int ms) {
