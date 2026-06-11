@@ -31,6 +31,7 @@
 #include <span>
 #include <type_traits>
 #include <variant>
+#include <iterator>
 
 namespace trading::feed {
 
@@ -66,13 +67,23 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
     return u;
 }
 
-// ! TODO @SuPythony - this VenueSlot uses your hft::OrderBook<> as OrderBook so
-// ! implementing a depth_at method using OrderBook internals is appropriate here
-// ! go ahead broski
-DepthEntry VenueSlot::depth_at(const Symbol &sym, Side /*side*/, int /*level*/) const {
+/**
+ * Returns {Price, Quantity} at a particular depth in order book.
+ * Returns {0, 0} if level out of range (<0 or >depth).
+ */
+DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
     const SymbolId sid = symtab_.lookup(sym);
-    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return {0,0};
-    return {0,0};
+    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size() || level < 0) return {0, 0};
+    auto find = [&level](const auto& tree) -> DepthEntry {
+        auto it = tree.begin();
+        if (it == tree.end()) return {0, 0};
+        while (level--) {
+            it = std::next(it);
+            if (it == tree.end()) return {0, 0};
+        }
+        return {it->second.price, it->second.qty};
+    };
+    return (side == Side::Buy) ? find(books_[sid].bids_) : find(books_[sid].asks_);
 }
 
 bool VenueSlot::add_order(const Symbol &sym, Side side,
