@@ -30,6 +30,7 @@ struct Fill {
     hft::LiquidityRole role;
     uint64_t match_id;
     bool at_display_price;  
+    hft::TimeInForce tif;
 };
 
 struct Cancel {
@@ -38,11 +39,13 @@ struct Cancel {
     uint16_t stock_locate;
     hft::Quantity canceled_shares;
     hft::CancelReason reason;
+    hft::TimeInForce tif; 
 };
 
 struct Reject {
     hft::OrderToken user_order_token;
     hft::RejectReason reason;
+    hft::TimeInForce tif;
 };
 
 struct MatchResult {

@@ -22,23 +22,33 @@ void OrderEntryGateway::run() {
 
 bool OrderEntryGateway::send_result(hft::SocketHandle& conn, const MatchResult& out_result) {
     if (out_result.rejected) {
+        hft::protocol::ouch42::OrderRejectedMessage out_rej;
+        out_rej.message_type = 'J';
+        out_rej.timestamp = static_cast<uint64_t>(out_result.rejected->tif);
+
         std::array<std::byte, sizeof(hft::protocol::ouch42::OrderRejectedMessage)> rej_buf{};
-        hft::protocol::ouch42::encode_rejected(*out_result.rejected, rej_buf);
+        hft::protocol::ouch42::encode_rejected(out_rej, rej_buf);
         if (!hft::net::write_all(conn.get(), rej_buf)) return false;
     }
 
     if (out_result.cancelled) {
+        hft::protocol::ouch42::OrderCancelledMessage out_can;
+
         std::array<std::byte, sizeof(hft::protocol::ouch42::OrderCancelledMessage)> can_buf{};
-        hft::protocol::ouch42::encode_cancelled(*out_result.cancelled, can_buf);
+        hft::protocol::ouch42::encode_cancelled(out_can, can_buf);
         if (!hft::net::write_all(conn.get(), can_buf)) return false;
     }
 
     if (out_result.accepted) {
+        hft::protocol::ouch42::OrderAcceptedMessage out_acc;
+
         std::array<std::byte, sizeof(hft::protocol::ouch42::OrderAcceptedMessage)> acc_buf{};
-        hft::protocol::ouch42::encode_accepted(*out_result.accepted, acc_buf);
+        hft::protocol::ouch42::encode_accepted(out_acc, acc_buf);
         if (!hft::net::write_all(conn.get(), acc_buf)) return false;
 
-        for (auto out_exec : out_result.executions) {
+        for (auto execution : out_result.executions) {
+            hft::protocol::ouch42::OrderExecutedMessage out_exec;
+
             std::array<std::byte, sizeof(hft::protocol::ouch42::OrderExecutedMessage)> exec_buf{};
             hft::protocol::ouch42::encode_executed(out_exec, exec_buf);
             if (!hft::net::write_all(conn.get(), exec_buf)) return false;
