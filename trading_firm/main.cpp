@@ -42,7 +42,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
-#include "strategy/MomentumStrategy.hpp"
+#include "strategy/strategies/MomentumStrategy.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;

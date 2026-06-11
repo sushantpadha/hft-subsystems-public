@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
-#include "../../trading_firm/strategy/MomentumStrategy.hpp"
+#include "../../trading_firm/strategy/strategies/MomentumStrategy.hpp"
+#include "../../trading_firm/strategy/StrategyEngine.hpp"
 #include "hft/interfaces/smart_order_router.hpp"
+#include "hft/interfaces/feed_handler.hpp"
+#include "hft/timestamp.hpp"
 
+#include <array>
 #include <cstring>
 #include <vector>
 
@@ -19,9 +23,32 @@ struct RecordingSor : public hft::ISmartOrderRouter {
     }
 };
 
-// Build a BookUpdate. Prices are in Price ticks (1 market tick = 100).
+// Mock venue — one venue id, single interned symbol (sid 0), balanced depth.
+// The new strategy reads metrics from SEContext, which needs a registered
+// IVenueState to intern symbols and answer depth queries.
+struct MockVenue : public hft::IVenueState {
+    hft::VenueId vid_;
+    explicit MockVenue(hft::VenueId v) : vid_(v) {}
+
+    hft::VenueId  venue_id() const noexcept override { return vid_; }
+    bool          is_stale() const noexcept override { return false; }
+    hft::SymbolId lookup_symbol(const hft::Symbol&) const noexcept override { return 0; }
+    hft::BookUpdate build_update(const hft::Symbol&, uint64_t,
+                                 const hft::ExecutionFill&) const override { return {}; }
+    hft::Quantity depth_qty(const hft::Symbol&, hft::Side, int) const override { return 10; }
+    hft::Price    depth_price(const hft::Symbol&, hft::Side, int) const override { return 0; }
+    bool add_order(const hft::Symbol&, hft::Side, hft::OrderId, hft::Price, hft::Quantity) override { return true; }
+    hft::ExecutionFill execute_order(hft::OrderId, hft::Quantity) override { return {}; }
+    bool cancel_order(hft::OrderId) override { return true; }
+    bool replace_order(hft::OrderId, hft::OrderId, hft::Price, hft::Quantity) override { return true; }
+    void set_stale(bool) override {}
+};
+
+// Build a BookUpdate. Prices in Price ticks (1 market tick = 100).
+// buy_flow_qty>0 stamps an aggressive buy print so SEContext::signed_flow rises.
 hft::BookUpdate make_book(hft::VenueId venue, const char (&sym)[9],
-                          int64_t bid, int64_t ask) {
+                          int64_t bid, int64_t ask,
+                          hft::Quantity buy_flow_qty = 0) {
     hft::BookUpdate u{};
     u.venue_id = venue;
     std::memcpy(u.symbol.data(), sym, 8);
@@ -29,55 +56,87 @@ hft::BookUpdate make_book(hft::VenueId venue, const char (&sym)[9],
     u.bid_size  = 10;
     u.ask_price = ask;
     u.ask_size  = 10;
+    if (buy_flow_qty > 0) {
+        u.last_trade_qty  = buy_flow_qty;
+        u.last_trade_price = ask;
+        u.aggressor_side  = hft::Side::Buy;
+    }
+    u.recv_ns = hft::now();   // fresh
     return u;
 }
 
 constexpr int64_t TICK = 100;  // 1 market tick (0.01) in Price units
 
+// Wire StrategyEngine -> SEContext -> MomentumStrategy, all sharing one venue.
+struct Harness {
+    MockVenue                      venue{1};
+    RecordingSor                   sor;
+    StrategyEngine                 se{sor};
+    MomentumStrategy               mom;
+
+    Harness() : mom(se.ctx()) {
+        std::array<const hft::IVenueState*, 1> states{&venue};
+        se.init_from(states);
+        se.add_strategy(&mom);   // hands router over per IStrategy contract
+    }
+    void feed(const hft::BookUpdate& u) { se.on_book_update(u); }
+};
+
 }  // namespace
 
-// A steady upward climb (mimics momentum_MOM: mid rises ~1 tick/step)
-// should produce at least one Buy order routed to the source venue.
+// A steady uptrend driven by aggressive buys (mimics the MOM scenario:
+// ~+1 tick/step, ~10 shares of buy flow per step) should route a Buy.
 TEST(MomentumStrategy, FiresBuyOnSustainedUptrend) {
-    RecordingSor sor;
-    MomentumStrategy strat;
-
-    int64_t bid = 1'000'000, ask = bid + TICK;  // mid 1'000'050
-
-    // warm-up: flat market to fill the windows
-    for (std::size_t i = 0; i < SLOW_N; ++i)
-        strat.on_update(make_book(1, "MOM     ", bid, ask), sor);
-
-    // climb: +1 tick per step
-    for (int i = 0; i < 10; ++i) {
-        bid += TICK; ask += TICK;
-        strat.on_update(make_book(1, "MOM     ", bid, ask), sor);
-    }
-
-    ASSERT_FALSE(sor.routed.empty())
-        << "sustained uptrend should trigger a momentum signal -> routed order";
-    EXPECT_EQ(sor.routed.front().side, hft::Side::Buy);
-    EXPECT_EQ(sor.routed.front().tif, hft::TimeInForce::Ioc);
-    EXPECT_EQ(sor.routed.front().venue_id, 1);
-}
-
-// A flat market must never fire.
-TEST(MomentumStrategy, NoSignalOnFlatMarket) {
-    RecordingSor sor;
-    MomentumStrategy strat;
-    for (int i = 0; i < 50; ++i)
-        strat.on_update(make_book(1, "MOM     ", 1'000'000, 1'000'100), sor);
-    EXPECT_TRUE(sor.routed.empty());
-}
-
-// Warm-up gate: no signal before the windows have enough samples.
-TEST(MomentumStrategy, NoSignalDuringWarmup) {
-    RecordingSor sor;
-    MomentumStrategy strat;
+    Harness h;
     int64_t bid = 1'000'000, ask = bid + TICK;
-    for (std::size_t i = 0; i < FAST_N - 1; ++i) {  // fewer than FAST_N updates
+
+    // warm-up: flat, no flow, to fill the rolling windows
+    for (std::size_t i = 0; i < SEContext::WINDOW_SLOW; ++i)
+        h.feed(make_book(1, "MOM     ", bid, ask));
+
+    // climb: +1 tick/step with 10 shares of aggressive buy flow each
+    for (int i = 0; i < 12; ++i) {
         bid += TICK; ask += TICK;
-        strat.on_update(make_book(1, "MOM     ", bid, ask), sor);
+        h.feed(make_book(1, "MOM     ", bid, ask, /*buy_flow_qty=*/10));
     }
-    EXPECT_TRUE(sor.routed.empty());
+
+    ASSERT_FALSE(h.sor.routed.empty())
+        << "sustained uptrend with buy flow should trigger a momentum Buy";
+    EXPECT_EQ(h.sor.routed.front().side, hft::Side::Buy);
+    EXPECT_EQ(h.sor.routed.front().tif, hft::TimeInForce::Ioc);
+    EXPECT_EQ(h.sor.routed.front().venue_id, 1);
+}
+
+// Flat market must never fire.
+TEST(MomentumStrategy, NoSignalOnFlatMarket) {
+    Harness h;
+    for (int i = 0; i < 50; ++i)
+        h.feed(make_book(1, "MOM     ", 1'000'000, 1'000'100));
+    EXPECT_TRUE(h.sor.routed.empty());
+}
+
+// Warm-up gate: no signal before the slow window is full.
+TEST(MomentumStrategy, NoSignalDuringWarmup) {
+    Harness h;
+    int64_t bid = 1'000'000, ask = bid + TICK;
+    for (std::size_t i = 0; i < SEContext::WINDOW_SLOW - 1; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask, 10));
+    }
+    EXPECT_TRUE(h.sor.routed.empty());
+}
+
+// Flow filter: an uptrend with NO aggressive buy flow must not fire
+// (this is the decoy/fakeout guard).
+TEST(MomentumStrategy, NoSignalWithoutFlow) {
+    Harness h;
+    int64_t bid = 1'000'000, ask = bid + TICK;
+    for (std::size_t i = 0; i < SEContext::WINDOW_SLOW; ++i)
+        h.feed(make_book(1, "MOM     ", bid, ask));
+    for (int i = 0; i < 12; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask));  // price rises, no flow
+    }
+    EXPECT_TRUE(h.sor.routed.empty())
+        << "trend without aggressive buy flow should be vetoed by FLOW_MIN";
 }
