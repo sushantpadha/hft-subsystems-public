@@ -1,21 +1,3 @@
-// TODO (multi-venue refactor):
-// 1. Define VenueSlot : public hft::IVenueState (see FeedHandler.hpp for field list).
-//    Implement all IVenueState methods:
-//      add_order    — intern symbol via shared SymbolTable; push Order; register in
-//                     order lookup table {SymbolId, Side, Price}; recompute BBO.
-//      execute_order — lookup OrderId → capture FlowInfo BEFORE reduce; recompute BBO.
-//      cancel_order  — lookup OrderId → reduce; recompute BBO.
-//      set_stale     — set/clear stale flag.
-//      build_update  — compute BBO, stamp venue_id/has_gap/recv_ns/flow; return BookUpdate.
-//      lookup_symbol — delegate to shared SymbolTable (read-only).
-//      depth_qty/depth_price — walk Book for Nth price level.
-// 2. Replace Impl's flat fields with FixedVector<VenueSlot, MAX_VENUES>.
-//    Add get_or_create_slot(VenueId) → VenueSlot* helper.
-//    Impl owns one SymbolTable; passes ref to each VenueSlot at creation.
-// 3. handle_packet: get_or_create_slot → seq check → set_stale →
-//    dispatch ITCH → sink.on_book_update(slot->build_update(sym, hft::now(), flow)).
-// 4. get_venue_state: find active slot by id, return &slot (or nullptr).
-
 #include "FeedHandler.hpp"
 
 #include "hft/endian.hpp"
@@ -46,7 +28,6 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
                                    const ExecutionFill &ei) const {
     const SymbolId sid = symtab_.lookup(sym);
     hft::BBO bbo{};
-    // get_bbo() is non-const on IOrderBook — requires const_castExecutionFill
     if (sid != hft::INVALID_SYMBOL_ID && (std::size_t)sid < books_.size())
         bbo = const_cast<OrderBook &>(books_[sid]).get_bbo();
 
@@ -67,10 +48,7 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
     return u;
 }
 
-/**
- * Returns {Price, Quantity} at a particular depth in order book.
- * Returns {0, 0} if level out of range (<0 or >depth).
- */
+// return {price, qty}, sentinel value is {0, 0}
 DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
     const SymbolId sid = symtab_.lookup(sym);
     if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size() || level < 0) return {0, 0};
@@ -114,7 +92,7 @@ bool VenueSlot::replace_order(OrderId old_id, OrderId new_id, Price price, Quant
     return books_[orders_syms_[old_id]].replace_order(old_id, new_id, price, qty);
 }
 
-// ---- FeedHandler --------------------------------------------------------
+// ---- FeedHandler helpers --------------------------------------------------
 
 FeedHandler::FeedHandler(hft::IMarketDataSink &sink) : sink_(sink) {}
 FeedHandler::~FeedHandler() = default;
