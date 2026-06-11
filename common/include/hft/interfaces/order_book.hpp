@@ -23,7 +23,6 @@ struct ExecutionFill {
     ExecutionFill(Price p, Quantity q, Side s) : price{p}, qty{q}, aggressor{s}, valid{true} {}
 };
 
-template <std::size_t N = 1024> // size of pool at each price level
 class IOrderBook {
 public:
     virtual ~IOrderBook() = default;

@@ -1,21 +1,12 @@
 #pragma once
 
-#include <cstddef>
 #include "hft/event.hpp"
-
-namespace hft {
-
-// ! added by grp1
-class IVenueState
-{
-public:#pragma once
-
-#include <cstddef>
-#include "hft/event.hpp"
+#include "hft/interfaces/order_book.hpp"
 #include "hft/symbol.hpp"
+#include <cstddef>
 
-namespace hft {
-
+namespace hft
+{
 
 // Live view of one venue's L3 book, owned by FeedHandler.
 // SE holds const IVenueState* - read-only access.
@@ -24,11 +15,11 @@ namespace hft {
 // Derived analytics (rolling windows, flow, etc.) are SE's responsibility.
 class IVenueState
 {
-public:
+  public:
     virtual ~IVenueState() = default;
 
     // ---- identity / staleness (read, SE + FH) ---------------------------
-    virtual VenueId  venue_id() const noexcept = 0;
+    virtual VenueId venue_id() const noexcept = 0;
     virtual bool is_stale() const noexcept = 0; // true while seq gap unrecovered (K=3 rule) or last update too old
 
     // Lookup a symbol interned by FH on add_order. Returns INVALID_SYMBOL_ID
@@ -43,56 +34,33 @@ public:
 
     // level 0 = top of book. Empty level returns 0 qty / Price{}.
     virtual Quantity depth_qty(const Symbol &, Side, int level) const = 0;
-    virtual Price    depth_price(const Symbol &, Side, int level) const = 0;
+    virtual Price depth_price(const Symbol &, Side, int level) const = 0;
 
     // ---- book write (FH calls these via non-const ptr; SE cannot) -------
-    // add_order: intern symbol on first sight; register order in lookup table.
-    // Returns false if book or order table is full.
-    virtual bool     add_order(const Symbol &, Side, OrderId, Price, Quantity) = 0;
+    // ! all these signatures mirror hat in order_book.hpp with symbol added
+    // ! return false if book or order table is full / cant find order_id etc.
 
-    // execute_order: resolve symbol via internal order table, reduce qty,
-    // recompute BBO. Returns FlowInfo capturing price/side BEFORE reduction.
-    // valid==false if order_id unknown.
+    // add_order: intern symbol on first sight; register order in lookup table
+    virtual bool add_order(const Symbol &, Side, OrderId, Price, Quantity) = 0;
+
+    // valid=false in any invalid case
     virtual ExecutionFill execute_order(OrderId, Quantity) = 0;
 
-    // cancel_order: reduce qty (partial cancel) or remove order entirely.
-    // Returns false if order_id unknown.
-    virtual bool     cancel_order(OrderId, Quantity) = 0;
+    virtual bool cancel_order(OrderId) = 0;
+
+    virtual bool replace_order(OrderId, OrderId, Price, Quantity) = 0;
 
     // set_stale: FH calls on seq gap (true) and after K=3 recovery (false).
-    virtual void     set_stale(bool) = 0;
+    virtual void set_stale(bool) = 0;
 };
 
-
-class IFeedHandler {
-public:
+class IFeedHandler
+{
+  public:
     virtual ~IFeedHandler() = default;
 
     virtual void handle_packet(const char *data, size_t len, VenueId) = 0;
     virtual const IVenueState *get_venue_state(VenueId) const = 0;
 };
 
-}  // namespace hft
-
-    virtual ~IVenueState() = default;
-
-    virtual VenueId venue_id() const = 0;
-
-    virtual bool is_stale() const = 0;
-
-    virtual const BookUpdate &bbo(const Symbol &) const = 0;
-
-    // level 0 is top of book. An empty level returns 0 qty / 0 price.
-    virtual Quantity depth_qty(const Symbol &, Side, int level) const = 0;
-    virtual Price depth_price(const Symbol &, Side, int level) const = 0;
-};
-
-class IFeedHandler {
-public:
-    virtual ~IFeedHandler() = default;
-
-    virtual void handle_packet(const char *data, size_t len, VenueId) = 0;
-    virtual const IVenueState *get_venue_state(VenueId) const = 0;
-};
-
-}  // namespace hft
+} // namespace hft
