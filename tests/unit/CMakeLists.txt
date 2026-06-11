@@ -32,13 +32,14 @@ target_link_libraries(mean_reversion_tests PRIVATE
 )
 gtest_discover_tests(mean_reversion_tests)
 
-# Custom main() — not a gtest binary
 add_executable(crossvenue_tests test_crossvenue_strategy.cpp)
 target_link_libraries(crossvenue_tests PRIVATE
     hft_common
+    GTest::gtest_main
     trading_firm_strategy
 )
 target_compile_options(crossvenue_tests PRIVATE -Wno-deprecated-copy -Wno-unused-parameter -Wno-array-bounds)
+gtest_discover_tests(crossvenue_tests)
 
 # Order-book imbalance strategy tests. Test code is AI-allowed.
 add_executable(imbalance_tests test_imbalance_strategy.cpp)
