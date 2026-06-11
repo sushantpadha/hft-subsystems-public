@@ -38,11 +38,12 @@
 #include "hft/net/udp.hpp"
 #include "hft/protocol/ouch_codec.hpp"
 
+#include "execution_report_router/ExecutionReportRouter.hpp"
 #include "feed_handler/FeedHandler.hpp"
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
-#include "execution_report_router/ExecutionReportRouter.hpp"
+#include "strategy/strategies/MomentumStrategy.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
