@@ -43,8 +43,10 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "strategy/strategies/CrossVenue.hpp"
 #include "strategy/strategies/MeanReversion.hpp"
 #include "strategy/strategies/MomentumStrategy.hpp"
+#include "strategy/strategies/OrderBookImbalance.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
@@ -219,11 +221,15 @@ int main(int argc, char** argv) {
     TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
     trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
-    trading::strategy::StrategyEngine   strategy{sor};
-    trading::strategy::MomentumStrategy momentum{strategy.ctx()};
+    trading::strategy::StrategyEngine        strategy{sor};
+    trading::strategy::MomentumStrategy      momentum{strategy.ctx()};
     trading::strategy::MeanReversionStrategy mean_rev{strategy.ctx()};
+    trading::strategy::CrossVenueStrategy    cross_venue{strategy.ctx()};
+    trading::strategy::OrderBookImbalance    obi{strategy.ctx()};
     strategy.add_strategy(&momentum);
     strategy.add_strategy(&mean_rev);
+    strategy.add_strategy(&cross_venue);
+    strategy.add_strategy(&obi);
     strategy.add_exec_listener(&momentum);
     strategy.add_exec_listener(&mean_rev);
     exec_report_router.add_listener(strategy);

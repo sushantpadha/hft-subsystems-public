@@ -67,6 +67,11 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
 
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
+                        if (!buy_children.empty() && !sell_children.empty())
+                            std::cerr << "[CV] ARB BUY@v" << (int)other_vid
+                                      << " SELL@v" << (int)vid
+                                      << " " << std::string(u.symbol.data(), 8)
+                                      << " qty=" << buy_parent.qty << "\n";
                     }
                     state.in_pos = true;
                 }
@@ -74,7 +79,7 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
                 state.persist_count = 0;
             }
         }
-        
+
         // Other venue bid > Current venue ask (Current venue is lagging)
         else if (other_u.bid_price > u.ask_price && u.ask_price > 0) {
             if (other_u.bid_size >= SIZE_MIN && u.ask_size >= SIZE_MIN) {
@@ -106,6 +111,11 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
 
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
+                        if (!buy_children.empty() && !sell_children.empty())
+                            std::cerr << "[CV] ARB BUY@v" << (int)vid
+                                      << " SELL@v" << (int)other_vid
+                                      << " " << std::string(u.symbol.data(), 8)
+                                      << " qty=" << buy_parent.qty << "\n";
                     }
                     state.in_pos = true;
                 }

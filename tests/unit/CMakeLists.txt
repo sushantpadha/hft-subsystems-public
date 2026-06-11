@@ -16,8 +16,6 @@ target_link_libraries(unit_tests PRIVATE
 )
 gtest_discover_tests(unit_tests)
 
-# Standalone target for the momentum strategy (isolated so it builds
-# independently of the currently-broken unit_tests). Test code is AI-allowed.
 add_executable(momentum_tests test_momentum_strategy.cpp)
 target_link_libraries(momentum_tests PRIVATE
     hft_common
@@ -25,6 +23,22 @@ target_link_libraries(momentum_tests PRIVATE
     trading_firm_strategy
 )
 gtest_discover_tests(momentum_tests)
+
+add_executable(mean_reversion_tests test_mean_reversion.cpp)
+target_link_libraries(mean_reversion_tests PRIVATE
+    hft_common
+    GTest::gtest_main
+    trading_firm_strategy
+)
+gtest_discover_tests(mean_reversion_tests)
+
+# Custom main() — not a gtest binary
+add_executable(crossvenue_tests test_crossvenue_strategy.cpp)
+target_link_libraries(crossvenue_tests PRIVATE
+    hft_common
+    trading_firm_strategy
+)
+target_compile_options(crossvenue_tests PRIVATE -Wno-deprecated-copy -Wno-unused-parameter -Wno-array-bounds)
 
 # Order-book imbalance strategy tests. Test code is AI-allowed.
 add_executable(imbalance_tests test_imbalance_strategy.cpp)

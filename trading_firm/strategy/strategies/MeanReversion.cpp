@@ -1,5 +1,6 @@
 #include "MeanReversion.hpp"
 #include "hft/values.hpp"
+#include <iostream>
 
 namespace trading::strategy {
 
@@ -48,6 +49,9 @@ void MeanReversionStrategy::on_update(const hft::BookUpdate &update) {
     if (!children.empty()) {
         in_position_[idx] = true;
         pending_idx_ = static_cast<int32_t>(idx);
+        std::cerr << "[MR] " << (parent.side == hft::Side::Sell ? "SELL" : "BUY")
+                  << " " << std::string(parent.symbol.data(), 8)
+                  << " qty=" << parent.qty << " @" << parent.limit_price << "\n";
     }
 }
 

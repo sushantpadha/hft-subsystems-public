@@ -18,8 +18,6 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
     if(!ctx_.isActive(vid)) return;
     if(!ctx_.roll_slow[idx].full()) return;
 
-
-    // momentum_signal_handler(idx, u);
     const auto fast = ctx_.fast_ma(idx);
     const auto slow = ctx_.slow_ma(idx);
 
@@ -35,8 +33,12 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
                 parent.side = hft::Side::Buy;
                 parent.limit_price = u.ask_price+DELTA;
                 hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                std::cout << "Placing Buy Order for " << std::string(u.symbol.data(), u.symbol.size()) << " at price " << parent.limit_price << "\n";
                 router_->route_order(parent, out_child_orders);
+                if (!out_child_orders.empty()) {
+                    pending_idx_ = static_cast<int32_t>(idx);
+                    std::cerr << "[MOM] BUY " << std::string(u.symbol.data(), 8)
+                              << " qty=10 @" << parent.limit_price << "\n";
+                }
             }
             st_[idx].in_pos = true;
         } else if(cross < 0 && ctx_.signed_flow(idx)<-FLOW_MIN){
@@ -49,12 +51,15 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
                 parent.side = hft::Side::Sell;
                 parent.limit_price = u.bid_price-DELTA;
                 hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                std::cout << "Placing Sell Order for " << std::string(u.symbol.data(), u.symbol.size()) << " at price " << parent.limit_price << "\n";
                 router_->route_order(parent, out_child_orders);
+                if (!out_child_orders.empty()) {
+                    pending_idx_ = static_cast<int32_t>(idx);
+                    std::cerr << "[MOM] SELL " << std::string(u.symbol.data(), 8)
+                              << " qty=10 @" << parent.limit_price << "\n";
+                }
             }
             st_[idx].in_pos = true;
         }
-        
     } else {
         if(cross*st_[idx].prev_sign < 0){
             st_[idx].in_pos = false;

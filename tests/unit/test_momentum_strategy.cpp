@@ -35,8 +35,7 @@ struct MockVenue : public hft::IVenueState {
     hft::SymbolId lookup_symbol(const hft::Symbol&) const noexcept override { return 0; }
     hft::BookUpdate build_update(const hft::Symbol&, uint64_t,
                                  const hft::ExecutionFill&) const override { return {}; }
-    hft::Quantity depth_qty(const hft::Symbol&, hft::Side, int) const override { return 10; }
-    hft::Price    depth_price(const hft::Symbol&, hft::Side, int) const override { return 0; }
+    hft::DepthEntry depth_at(const hft::Symbol&, hft::Side, int) const override { return {}; }
     bool add_order(const hft::Symbol&, hft::Side, hft::OrderId, hft::Price, hft::Quantity) override { return true; }
     hft::ExecutionFill execute_order(hft::OrderId, hft::Quantity) override { return {}; }
     bool cancel_order(hft::OrderId) override { return true; }
