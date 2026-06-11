@@ -1,6 +1,7 @@
 #include "CrossVenue.hpp"
 
 #include <iostream>
+#include <algorithm>
 
 namespace trading::strategy {
 
@@ -23,27 +24,39 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
         const uint32_t other_idx = hft::book_index(other_vid, static_cast<uint16_t>(sid));
         const auto& other_u = latest_updates_[other_idx];
         
-        // Ensure other_u is initialized with the correct symbol
         if (other_u.symbol != u.symbol) continue;
 
-        // Condition 1: Current venue bid > Other venue ask (Other venue is lagging)
+        // Current venue bid > Other venue ask (Other venue is lagging)
         if (u.bid_price > other_u.ask_price && other_u.ask_price > 0) {
             if (u.bid_size >= SIZE_MIN && other_u.ask_size >= SIZE_MIN) {
                 st_[idx].persist_count++;
                 if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
                     if (router_) {
-                        hft::ParentOrder parent{};
-                        parent.symbol = u.symbol;
-                        parent.qty = 10;
-                        parent.tif = hft::TimeInForce::Ioc;
-                        parent.venue_id = other_vid; // Buy lagging venue
-                        parent.side = hft::Side::Buy;
-                        parent.limit_price = other_u.ask_price;
-                        hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                        std::cout << "[Arb] Detected dislocation. Buying lagging venue " << (int)other_vid 
-                                  << " for " << std::string(u.symbol.data(), u.symbol.size()) 
-                                  << " at price " << parent.limit_price << "\n";
-                        router_->route_order(parent, out_child_orders);
+                        // Limit order size to the minimum liquidity available across both legs
+                        uint32_t trade_qty = std::min(u.bid_size, other_u.ask_size);
+
+                        // 1. Buy the cheap/lagging venue
+                        hft::ParentOrder buy_parent{};
+                        buy_parent.symbol = u.symbol;
+                        buy_parent.qty = trade_qty;
+                        buy_parent.tif = hft::TimeInForce::Ioc;
+                        buy_parent.venue_id = other_vid;
+                        buy_parent.side = hft::Side::Buy;
+                        buy_parent.limit_price = other_u.ask_price;
+                        hft::FixedVector<hft::ChildOrder, 16> buy_children;
+                        
+                        // 2. Sell the rich/leading venue
+                        hft::ParentOrder sell_parent{};
+                        sell_parent.symbol = u.symbol;
+                        sell_parent.qty = trade_qty;
+                        sell_parent.tif = hft::TimeInForce::Ioc;
+                        sell_parent.venue_id = vid;
+                        sell_parent.side = hft::Side::Sell;
+                        sell_parent.limit_price = u.bid_price;
+                        hft::FixedVector<hft::ChildOrder, 16> sell_children;
+
+                        router_->route_order(buy_parent, buy_children);
+                        router_->route_order(sell_parent, sell_children);
                     }
                     st_[idx].in_pos = true;
                 }
@@ -52,24 +65,37 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
             }
         }
         
-        // Condition 2: Other venue bid > Current venue ask (Current venue is lagging)
+        // Other venue bid > Current venue ask (Current venue is lagging)
         else if (other_u.bid_price > u.ask_price && u.ask_price > 0) {
             if (other_u.bid_size >= SIZE_MIN && u.ask_size >= SIZE_MIN) {
                 st_[idx].persist_count++;
                 if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
                     if (router_) {
-                        hft::ParentOrder parent{};
-                        parent.symbol = u.symbol;
-                        parent.qty = 10;
-                        parent.tif = hft::TimeInForce::Ioc;
-                        parent.venue_id = vid; // Buy lagging venue
-                        parent.side = hft::Side::Buy;
-                        parent.limit_price = u.ask_price;
-                        hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                        std::cout << "[Arb] Detected dislocation. Buying lagging venue " << (int)vid 
-                                  << " for " << std::string(u.symbol.data(), u.symbol.size()) 
-                                  << " at price " << parent.limit_price << "\n";
-                        router_->route_order(parent, out_child_orders);
+                        // Limit order size to the minimum liquidity available across both legs
+                        uint32_t trade_qty = std::min(other_u.bid_size, u.ask_size);
+
+                        // 1. Buy the cheap/lagging venue
+                        hft::ParentOrder buy_parent{};
+                        buy_parent.symbol = u.symbol;
+                        buy_parent.qty = trade_qty;
+                        buy_parent.tif = hft::TimeInForce::Ioc;
+                        buy_parent.venue_id = vid;
+                        buy_parent.side = hft::Side::Buy;
+                        buy_parent.limit_price = u.ask_price;
+                        hft::FixedVector<hft::ChildOrder, 16> buy_children;
+
+                        // 2. Sell the rich/leading venue
+                        hft::ParentOrder sell_parent{};
+                        sell_parent.symbol = u.symbol;
+                        sell_parent.qty = trade_qty;
+                        sell_parent.tif = hft::TimeInForce::Ioc;
+                        sell_parent.venue_id = other_vid;
+                        sell_parent.side = hft::Side::Sell;
+                        sell_parent.limit_price = other_u.bid_price;
+                        hft::FixedVector<hft::ChildOrder, 16> sell_children;
+
+                        router_->route_order(buy_parent, buy_children);
+                        router_->route_order(sell_parent, sell_children);
                     }
                     st_[idx].in_pos = true;
                 }
@@ -77,7 +103,6 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
                 st_[idx].persist_count = 0;
             }
         } else {
-            // Dislocation closed or not present
             st_[idx].persist_count = 0;
             if (u.bid_price <= other_u.ask_price && u.ask_price >= other_u.bid_price) {
                 st_[idx].in_pos = false;
