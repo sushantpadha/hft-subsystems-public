@@ -48,5 +48,7 @@ public:
     double get_fill_rate();
     double get_average_slip();
 };
+}
 
-}  // namespace trading::sor
+
+ // namespace trading::sor
