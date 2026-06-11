@@ -15,6 +15,7 @@
 #include "hft/itch_50.hpp"
 #include "hft/result.hpp"
 #include "hft/endian.hpp"
+#include "hft/types.hpp"
 
 namespace hft::protocol::itch50 {
 
