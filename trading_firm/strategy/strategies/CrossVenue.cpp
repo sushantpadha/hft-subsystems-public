@@ -1,4 +1,31 @@
-void StrategyEngine::run_cross_venue_arb(const hft::BboUpdate& bbo) {
+#include "CrossVenue.hpp"
+
+namespace trading::strategy {
+
+void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
+    const auto vid=u.venue_id;
+    if (vid >= MAX_VENUES) return;
+    const auto* vs=ctx_.states[vid];
+    if (!vs) return;
+    const auto sid=vs->lookup_symbol(u.symbol);
+    if (sid == INVALID_SYMBOL_ID) return;
+
+    const uint32_t idx = hft::book_index(static_cast<uint8_t>(vid), static_cast<uint16_t>(sid));
+}
+
+}  // namespace trading::strategy
+
+namespace trading::strategy {
+
+StrategyEngine::StrategyEngine(hft::ISmartOrderRouter& sor) : sor_(sor) {}
+
+void StrategyEngine::update_venue_state(const hft::BboUpdate& bbo) {
+    std::string sym(bbo.symbol.value.data(), 8);
+    auto& venues = market_venue_states_[sym];
+    venues[bbo.venue_id] = {bbo.bid_price, bbo.ask_price, true};
+}
+
+void StrategyEngine::run_cross_venue_arb(const hft::BboUpdate& bbsymo) {
     // TODO: Improve the speed (by instead of looping just check against best one), other optimizations
 
     std::string sym(bbo.symbol.value.data(), 8);
@@ -43,3 +70,15 @@ void StrategyEngine::run_cross_venue_arb(const hft::BboUpdate& bbo) {
         }
     }
 }
+
+void StrategyEngine::on_book_update(const hft::BookUpdate&) {
+    // No-op
+}
+
+void StrategyEngine::on_bbo_update(const hft::BboUpdate& bbo) {
+    // Strategy 1: Cross-venue arbitrage
+    update_venue_state(bbo);
+    run_cross_venue_arb(bbo);
+}
+
+}  // namespace trading::strategy
