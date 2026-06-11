@@ -15,7 +15,7 @@
 namespace hft {
 
 template <std::size_t N = 1024> // size of pool
-class OrderBook : public IOrderBook<N> {
+class OrderBook : public IOrderBook {
 public:
     /** 
      * Adds an order to the order book.
