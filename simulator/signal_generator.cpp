@@ -411,6 +411,7 @@ static void inject_imbalance(InjectCtx& ctx) {
             return;
         }
     }
+    if(ctx.decoy) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 
     const hft::Quantity sweep_qty =
