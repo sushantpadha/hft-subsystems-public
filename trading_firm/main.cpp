@@ -42,6 +42,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "execution_report_router/ExecutionReportRouter.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
@@ -62,15 +63,17 @@ static void on_signal(int) { g_stop = 1; }
 // ---------------------------------------------------------------------------
 struct TcpVenueClient : public hft::IVenueClient {
     trading::risk::RiskGateway& risk_;
+    trading::exec_listener::ExecutionReportRouter& exec_report_router_;
     int          fd_{-1};
     bool         connected_{false};
     uint64_t     next_token_{100000};
     std::mutex   send_mu_;
     std::thread  recv_thread_;
 
+
     TcpVenueClient(trading::risk::RiskGateway& risk,
-                   const std::string& ip, int port)
-        : risk_(risk)
+                   const std::string& ip, int port, trading::exec_listener::ExecutionReportRouter& exec_report_router)
+        : risk_(risk), exec_report_router_(exec_report_router)
     {
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) { std::cerr << "[venue_client] socket() failed\n"; return; }
@@ -114,9 +117,9 @@ struct TcpVenueClient : public hft::IVenueClient {
         std::memcpy(msg.user_order_token, token_buf, 14);
 
         msg.buy_sell_indicator = (order.side == hft::Side::Buy) ? 'B' : 'S';
-        msg.shares             = swap32(order.quantity.shares);
-        std::memcpy(msg.stock, order.symbol.value.data(), 8);
-        msg.price              = swap32(static_cast<uint32_t>(order.price.ticks));
+        msg.shares             = swap32(order.quantity); //! Quantity is now uint32_t directly
+        std::memcpy(msg.stock, order.symbol.data(), 8); //! Symbol is now std::array<char,8> directly
+        msg.price              = swap32(static_cast<uint32_t>(order.price)); //! Price is now int64_t directly
         msg.time_in_force      = swap32(99999u);  // GTC
         msg.display            = 'Y';
         msg.capacity           = 'O';
@@ -221,7 +224,8 @@ int main(int argc, char** argv) {
 
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port};
+    trading::exec_listener::ExecutionReportRouter exec_report_router;
+    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
     trading::sor::SmartOrderRouter sor;
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine strategy{sor};
@@ -241,7 +245,7 @@ int main(int argc, char** argv) {
     while (!g_stop) {
         auto result = receiver.recv(buf);
         if (!result.ok()) continue;  // timeout or transient error — loop again
-        feed.handle_packet(reinterpret_cast<const char*>(buf.data()), result.value());
+        feed.handle_packet(reinterpret_cast<const char*>(buf.data()), result.value(), hft::VenueId{1}); //! VenueId required by IFeedHandler signature
     }
 
     std::cout << "[trading_firm_node] Stopped.\n";

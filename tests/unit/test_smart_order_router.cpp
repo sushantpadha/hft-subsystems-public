@@ -2,11 +2,9 @@
 #include "../../trading_firm/sor/SmartOrderRouter.hpp"
 #include "hft/interfaces/venue.hpp"
 #include "hft/fixed_vector.hpp"
-#include "hft/ouch_42.hpp"
-#include "hft/endian.hpp"
+#include "hft/symbol.hpp"
 
 using namespace trading::sor;
-using hft::common::swap32;
 
 struct MockVenueClient : public hft::IVenueClient {
     int send_count{0};
@@ -16,9 +14,9 @@ struct MockVenueClient : public hft::IVenueClient {
     }
 };
 
-static hft::ParentOrder make_parent(uint32_t qty) {
+static hft::ParentOrder make_parent(hft::Quantity qty) {
     return hft::ParentOrder{
-        hft::Symbol{"AAPL"},
+        hft::make_symbol("AAPL"),
         hft::Side::Buy,
         qty,
         hft::Price{10000}
@@ -34,44 +32,42 @@ TEST(SmartOrderRouterTest, SplitsParentAcrossVenues) {
     sor.add_venue(&v1);
     sor.add_venue(&v2);
 
-    hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> children{};
+    hft::FixedVector<hft::ChildOrder, 16> children{};
     sor.route_order(make_parent(100), children);
 
     EXPECT_GT(v1.send_count, 0) << "venue 1 received no child orders";
     EXPECT_GT(v2.send_count, 0) << "venue 2 received no child orders";
 
-    uint32_t total = 0;
+    hft::Quantity total = 0;
     for (size_t i = 0; i < children.size(); ++i) {
-        total += swap32(children[i].shares);
+        total += children[i].quantity;
     }
     EXPECT_EQ(total, 100u) << "summed child qty does not equal parent qty";
 }
 
-// Each child order in out_child_orders must be a well-formed OUCH EnterOrderMessage:
-// message_type 'O', correct side byte, non-zero shares, and distinct user_order_tokens.
-TEST(SmartOrderRouterTest, BuildsValidOuchChildOrders) {
+// Each child order in out_child_orders must be well-formed: parent's symbol
+// and side, non-zero quantity, and distinct child_ids.
+TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
     SmartOrderRouter sor;
     MockVenueClient v1;
     sor.add_venue(&v1);
 
-    hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> children{};
+    hft::FixedVector<hft::ChildOrder, 16> children{};
     sor.route_order(make_parent(50), children);
 
     ASSERT_GT(children.size(), 0u) << "no child orders produced";
 
     for (size_t i = 0; i < children.size(); ++i) {
-        EXPECT_EQ(children[i].message_type, 'O') << "child " << i << " wrong message_type";
-        EXPECT_EQ(children[i].buy_sell_indicator, 'B') << "child " << i << " wrong side";
-        EXPECT_GT(swap32(children[i].shares), 0u) << "child " << i << " zero shares";
+        EXPECT_EQ(children[i].symbol, hft::make_symbol("AAPL")) << "child " << i << " wrong symbol";
+        EXPECT_EQ(children[i].side, hft::Side::Buy) << "child " << i << " wrong side";
+        EXPECT_GT(children[i].quantity, 0u) << "child " << i << " zero quantity";
     }
 
-    // Tokens must be distinct across all children
+    // child_ids must be distinct across all children
     for (size_t i = 0; i < children.size(); ++i) {
         for (size_t j = i + 1; j < children.size(); ++j) {
-            EXPECT_NE(
-                std::string(children[i].user_order_token, 14),
-                std::string(children[j].user_order_token, 14)
-            ) << "children " << i << " and " << j << " share a token";
+            EXPECT_NE(children[i].child_id, children[j].child_id)
+                << "children " << i << " and " << j << " share a child_id";
         }
     }
 }
@@ -79,7 +75,7 @@ TEST(SmartOrderRouterTest, BuildsValidOuchChildOrders) {
 // With no venues registered, route_order must return cleanly and produce no children.
 TEST(SmartOrderRouterTest, NoVenuesIsSafe) {
     SmartOrderRouter sor;
-    hft::FixedVector<hft::protocol::ouch42::EnterOrderMessage, 8> children{};
+    hft::FixedVector<hft::ChildOrder, 16> children{};
     EXPECT_NO_FATAL_FAILURE(sor.route_order(make_parent(100), children));
     EXPECT_EQ(children.size(), 0u);
 }

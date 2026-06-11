@@ -38,21 +38,22 @@ public:
 
     void add_order(hft::Side side, hft::OrderId order_id, hft::Price price, hft::Quantity qty);
     void execute_order(uint64_t order_id, hft::Quantity qty);
-    hft::BboUpdate get_bbo() const;
+    hft::BookUpdate get_bbo() const; //! BboUpdate → BookUpdate
 };
 
 class FeedHandler : public hft::IFeedHandler {
 private:
     std::unique_ptr<hft::FixedVector<LimitOrderBook, 16>> books_;
     hft::IMarketDataSink& sink_;
-    mutable hft::BboUpdate empty_bbo_{};
+    mutable hft::BookUpdate empty_bbo_{}; //! BboUpdate → BookUpdate
 
 public:
     FeedHandler(hft::IMarketDataSink& sink);
     virtual ~FeedHandler() = default;
 
-    void handle_packet(const char* data, size_t len) override;
-    const hft::BboUpdate& get_bbo(const hft::Symbol& symbol) const override;
+    void handle_packet(const char* data, size_t len, hft::VenueId venue_id) override; //! added VenueId per IFeedHandler
+    const hft::IVenueState* get_venue_state(hft::VenueId) const override;             //! replaces get_bbo — matches IFeedHandler
+    const hft::BookUpdate& get_bbo(const hft::Symbol& symbol) const;                  //! internal helper, not virtual
 };
 
 }  // namespace trading::feed
