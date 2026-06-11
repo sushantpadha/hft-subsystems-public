@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include "hft/timestamp.hpp"
 
 namespace trading::strategy {
 
@@ -21,16 +22,25 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
         if (other_vid == vid) continue;
         if (!ctx_.isActive(other_vid)) continue;
         
-        const uint32_t other_idx = hft::book_index(other_vid, static_cast<uint16_t>(sid));
+        const auto* other_vs = ctx_.states[other_vid];
+        if (!other_vs) continue;
+        const auto other_sid = other_vs->lookup_symbol(u.symbol);
+        if (other_sid == INVALID_SYMBOL_ID) continue;
+
+        const uint32_t other_idx = hft::book_index(other_vid, static_cast<uint16_t>(other_sid));
         const auto& other_u = latest_updates_[other_idx];
         
         if (other_u.symbol != u.symbol) continue;
 
+        if (hft::now() - other_u.recv_ns > FRESHNESS_NS) continue;
+
+        auto& state = st_[idx][other_vid];
+
         // Current venue bid > Other venue ask (Other venue is lagging)
         if (u.bid_price > other_u.ask_price && other_u.ask_price > 0) {
             if (u.bid_size >= SIZE_MIN && other_u.ask_size >= SIZE_MIN) {
-                st_[idx].persist_count++;
-                if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
+                state.persist_count++;
+                if (state.persist_count >= PERSIST_MIN && !state.in_pos) {
                     if (router_) {
                         // Limit order size to the minimum liquidity available across both legs
                         uint32_t trade_qty = std::min(u.bid_size, other_u.ask_size);
@@ -58,18 +68,18 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
                     }
-                    st_[idx].in_pos = true;
+                    state.in_pos = true;
                 }
             } else {
-                st_[idx].persist_count = 0;
+                state.persist_count = 0;
             }
         }
         
         // Other venue bid > Current venue ask (Current venue is lagging)
         else if (other_u.bid_price > u.ask_price && u.ask_price > 0) {
             if (other_u.bid_size >= SIZE_MIN && u.ask_size >= SIZE_MIN) {
-                st_[idx].persist_count++;
-                if (st_[idx].persist_count >= PERSIST_MIN && !st_[idx].in_pos) {
+                state.persist_count++;
+                if (state.persist_count >= PERSIST_MIN && !state.in_pos) {
                     if (router_) {
                         // Limit order size to the minimum liquidity available across both legs
                         uint32_t trade_qty = std::min(other_u.bid_size, u.ask_size);
@@ -97,15 +107,15 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
                     }
-                    st_[idx].in_pos = true;
+                    state.in_pos = true;
                 }
             } else {
-                st_[idx].persist_count = 0;
+                state.persist_count = 0;
             }
         } else {
-            st_[idx].persist_count = 0;
+            state.persist_count = 0;
             if (u.bid_price <= other_u.ask_price && u.ask_price >= other_u.bid_price) {
-                st_[idx].in_pos = false;
+                state.in_pos = false;
             }
         }
     }

@@ -25,3 +25,12 @@ target_link_libraries(momentum_tests PRIVATE
     trading_firm_strategy
 )
 gtest_discover_tests(momentum_tests)
+
+# Order-book imbalance strategy tests. Test code is AI-allowed.
+add_executable(imbalance_tests test_imbalance_strategy.cpp)
+target_link_libraries(imbalance_tests PRIVATE
+    hft_common
+    GTest::gtest_main
+    trading_firm_strategy
+)
+gtest_discover_tests(imbalance_tests)
