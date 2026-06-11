@@ -247,7 +247,7 @@ struct NullSink : public hft::IMarketDataSink {
 // Minimal OUCH-over-TCP order sender. Mirrors TcpVenueClient in
 // trading_firm/main.cpp, but without the RiskGateway / exec-report plumbing,
 // since this tool only needs to push orders onto the wire.
-struct OuchVenueClient : public hft::IVenueClient {
+struct  OuchVenueClient : public hft::IVenueClient {
     int      fd_{-1};
     bool     connected_{false};
     uint64_t next_token_{100000};
@@ -282,10 +282,27 @@ struct OuchVenueClient : public hft::IVenueClient {
                       static_cast<unsigned long long>(next_token_++));
         return std::string(buf, 14);
     }
+    std::string send_order(const hft::CancelOrder& order) {
+        if (!connected_) return {};
+
+        const std::string token = make_token();
+        hft::protocol::ouch42::CancelOrderMessage msg{};
+        char token_buf[24];
+        std::snprintf(token_buf, sizeof(token_buf), "%014llu",
+                      static_cast<unsigned long long>(order.cancel_order));
+        std::memcpy(msg.user_order_token, token_buf, 14);
+        msg.message_type ='X';
+        msg.shares = swap32( order.shares);
+        std::array<std::byte, sizeof(msg)> buf{};
+        hft::protocol::ouch42::encode_cancel_order(msg, buf);
+        hft::net::write_all(fd_, buf);
+        return token;
+    }
+
 
     // Send an EnterOrder and RETURN its token (empty string on failure) so the
     // caller can cancel/replace it later. This is what inject_* should call.
-    std::string send_order(const hft::ChildOrder& order) {
+     std::string send_order(const hft::ChildOrder& order) {
         if (!connected_) return {};
 
         const std::string token = make_token();
@@ -309,7 +326,6 @@ struct OuchVenueClient : public hft::IVenueClient {
         if (!hft::net::write_all(fd_, buf)) return {};
         return token;
     }
-
     // Cancel a previously sent order by token. shares = 0 cancels the remainder.
     // (No encode_cancel_order in the codec, so we frame CancelOrderMessage 'X'
     //  directly — the struct is POD and the gateway reads it the same way.)
@@ -323,9 +339,14 @@ struct OuchVenueClient : public hft::IVenueClient {
         std::memcpy(buf.data(), &msg, sizeof(msg));
         hft::net::write_all(fd_, buf);
     }
+    
 
     // IVenueClient contract: thin wrapper over send_order.
     hft::SendResult send(const hft::ChildOrder& order) override {
+        return send_order(order).empty() ? hft::SendResult{hft::SendStatus::Disconnected}
+                                         : hft::SendResult{hft::SendStatus::Sent};
+    }
+       hft::SendResult send(const hft::CancelOrder& order) override {
         return send_order(order).empty() ? hft::SendResult{hft::SendStatus::Disconnected}
                                          : hft::SendResult{hft::SendStatus::Sent};
     }
