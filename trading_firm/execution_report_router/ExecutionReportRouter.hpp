@@ -31,8 +31,6 @@ namespace trading::exec_listener {
         ) override;
 
     private:
-        std::vector<
-            std::reference_wrapper<hft::IExecutionListener>
-        > listeners_;
+        std::vector<hft::IExecutionListener*> listeners_;
     };
 }

@@ -21,12 +21,12 @@ namespace trading::feed {
 
 VenueId VenueSlot::venue_id() const noexcept { return id_; }
 bool VenueSlot::is_stale() const noexcept { return stale_; }
-SymbolId VenueSlot::lookup_symbol(const Symbol &sym) const noexcept { return symtab_.lookup(sym); }
+SymbolId VenueSlot::lookup_symbol(const Symbol &sym) const noexcept { return symtab_->lookup(sym); }
 void VenueSlot::set_stale(bool s) { stale_ = s; }
 
 BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
                                    const ExecutionFill &ei) const {
-    const SymbolId sid = symtab_.lookup(sym);
+    const SymbolId sid = symtab_->lookup(sym);
     hft::BBO bbo{};
     if (sid != hft::INVALID_SYMBOL_ID && (std::size_t)sid < books_.size())
         bbo = const_cast<OrderBook &>(books_[sid]).get_bbo();
@@ -50,7 +50,7 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
 
 // return {price, qty}, sentinel value is {0, 0}
 DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
-    const SymbolId sid = symtab_.lookup(sym);
+    const SymbolId sid = symtab_->lookup(sym);
     if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size() || level < 0) return {0, 0};
     auto find = [&level](const auto& tree) -> DepthEntry {
         auto it = tree.begin();
@@ -66,7 +66,7 @@ DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
 
 bool VenueSlot::add_order(const Symbol &sym, Side side,
                           OrderId id, Price price, Quantity qty) {
-    const SymbolId sid = symtab_.intern(sym);
+    const SymbolId sid = symtab_->intern(sym);
     if (sid == hft::INVALID_SYMBOL_ID) return false;
     while (books_.size() <= (std::size_t)sid)
         if (!books_.emplace_back()) return false;
@@ -79,17 +79,27 @@ bool VenueSlot::add_order(const Symbol &sym, Side side,
 
 ExecutionFill VenueSlot::execute_order(OrderId id, Quantity qty)
 {
-    // do i need any checks?
-    return books_[orders_syms_[id]].execute_order(id, qty);
+    auto it = orders_syms_.find(id);
+    if (it == orders_syms_.end()) return ExecutionFill{};
+    return books_[it->second].execute_order(id, qty);
 }
 
 bool VenueSlot::cancel_order(OrderId id) {
-    return books_[orders_syms_[id]].cancel_order(id);
+    auto it = orders_syms_.find(id);
+    if (it == orders_syms_.end()) return false;
+    bool ok = books_[it->second].cancel_order(id);
+    if (ok) orders_syms_.erase(it);
+    return ok;
 }
 
 bool VenueSlot::replace_order(OrderId old_id, OrderId new_id, Price price, Quantity qty)
 {
-    return books_[orders_syms_[old_id]].replace_order(old_id, new_id, price, qty);
+    auto it = orders_syms_.find(old_id);
+    if (it == orders_syms_.end()) return false;
+    SymbolId sid = it->second;
+    bool ok = books_[sid].replace_order(old_id, new_id, price, qty);
+    if (ok) { orders_syms_.erase(it); orders_syms_[new_id] = sid; }
+    return ok;
 }
 
 // ---- FeedHandler helpers --------------------------------------------------
@@ -126,7 +136,7 @@ hft::protocol::SeqStatus VenueSlot::observe_seq(uint64_t seq) noexcept
 
 Symbol VenueSlot::symbol_for_order(OrderId id) const noexcept {
     auto it = orders_syms_.find(id);
-    return it != orders_syms_.end() ? symtab_.name(it->second) : Symbol{};
+    return it != orders_syms_.end() ? symtab_->name(it->second) : Symbol{};
 }
 
 // main shit ----
@@ -175,6 +185,10 @@ void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue
             const OrderId oid = hft::common::swap64(msg.order_reference_number);
             _sym = slot->symbol_for_order(oid); // before cancel (order may be removed)
             changed = slot->cancel_order(oid);
+        }
+        else if constexpr (std::is_same_v<Msg, itch::OrderReplaceMessage>)
+        {
+            // ! not handled
         }
     }, decoded.value());
 

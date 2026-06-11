@@ -27,7 +27,7 @@ void MeanReversionStrategy::on_update(const hft::BookUpdate &update) {
 
     if (ctx_.flow_buf[idx].full() && flowWithMove(diff, flow)) return;
 
-    if (in_position_) return;
+    if (in_position_[idx]) return;
 
     hft::ParentOrder parent{};
     parent.symbol      = update.symbol;
@@ -45,7 +45,10 @@ void MeanReversionStrategy::on_update(const hft::BookUpdate &update) {
 
     hft::FixedVector<hft::ChildOrder, 16> children;
     router_->route_order(parent, children);
-    if (!children.empty()) in_position_ = true;
+    if (!children.empty()) {
+        in_position_[idx] = true;
+        pending_idx_ = static_cast<int32_t>(idx);
+    }
 }
 
 } // namespace trading::strategy

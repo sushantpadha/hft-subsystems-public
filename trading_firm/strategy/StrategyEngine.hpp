@@ -15,6 +15,7 @@ class StrategyEngine : public hft::IMarketDataSink, public hft::IExecutionListen
 private:
     hft::ISmartOrderRouter& sor_;
     hft::FixedVector<hft::IStrategy*, 8> strategies_;
+    hft::FixedVector<hft::IExecutionListener*, 8> exec_listeners_;
     SEContext ctx_;
 
 public:
@@ -25,6 +26,10 @@ public:
     void add_strategy(hft::IStrategy* s) {
         s->set_router(&sor_);
         strategies_.push_back(s);
+    }
+
+    void add_exec_listener(hft::IExecutionListener* l) {
+        exec_listeners_.push_back(l);
     }
 
     const SEContext& ctx() const { return ctx_; }

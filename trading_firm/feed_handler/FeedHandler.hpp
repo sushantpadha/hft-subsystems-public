@@ -21,8 +21,9 @@ using OrderBook = hft::OrderBook<>;
 class VenueSlot : public hft::IVenueState
 {
   public:
+    VenueSlot() = default;
     VenueSlot(hft::SymbolTable &symtab, VenueId id)
-        : id_(id), symtab_(symtab), stale_(false)
+        : id_(id), symtab_(&symtab), stale_(false)
     {
     }
     ~VenueSlot() override
@@ -55,7 +56,7 @@ private:
     
     // data
     VenueId id_;
-    hft::SymbolTable &symtab_; // not owning
+    hft::SymbolTable *symtab_{nullptr}; // not owning
     hft::FixedVector<OrderBook, hft::MAX_SYMBOLS> books_{};
     std::unordered_map<OrderId, SymbolId> orders_syms_{}; // ! optimize?
     bool stale_{};
@@ -74,6 +75,7 @@ public:
   void handle_packet(const char *data, size_t len,
                      hft::VenueId venue_id = 0) override;
   const hft::IVenueState *get_venue_state(hft::VenueId) const override;
+  const hft::IVenueState *ensure_venue(hft::VenueId id) { return get_or_create_slot(id); }
 
 private:
   VenueSlot *get_or_create_slot(VenueId);

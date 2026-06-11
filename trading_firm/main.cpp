@@ -43,6 +43,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "strategy/strategies/MeanReversion.hpp"
 #include "strategy/strategies/MomentumStrategy.hpp"
 
 using namespace hft::common;
@@ -158,36 +159,25 @@ private:
                 std::array<std::byte, sizeof(OrderAcceptedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = decode_accepted(body);
-                if (r.ok())
-                    std::cout << "[venue_client] Accepted: token="
-                              << std::string_view(r.value().user_order_token, 14) << "\n";
+                if (r.ok()) exec_report_router_.on_order_accepted(r.value());
 
             } else if (type == 'E') {
                 std::array<std::byte, sizeof(OrderExecutedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = decode_executed(body);
-                if (r.ok())
-                    std::cout << "[venue_client] Executed: token="
-                              << std::string_view(r.value().user_order_token, 14)
-                              << "  shares=" << swap32(r.value().executed_shares)
-                              << "  price="  << swap32(r.value().executed_price) / 10000.0
-                              << "\n";
+                if (r.ok()) exec_report_router_.on_order_executed(r.value());
 
             } else if (type == 'C') {
                 std::array<std::byte, sizeof(OrderCancelledMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = decode_cancelled(body);
-                if (r.ok())
-                    std::cout << "[venue_client] Cancelled: token="
-                              << std::string_view(r.value().user_order_token, 14) << "\n";
+                if (r.ok()) exec_report_router_.on_order_cancelled(r.value());
 
             } else if (type == 'J') {
                 std::array<std::byte, sizeof(OrderRejectedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = decode_rejected(body);
-                if (r.ok())
-                    std::cerr << "[venue_client] Rejected: reason="
-                              << r.value().reject_reason << "\n";
+                if (r.ok()) exec_report_router_.on_order_rejected(r.value());
             }
         }
     }
@@ -231,8 +221,18 @@ int main(int argc, char** argv) {
     sor.add_venue(&venue);
     trading::strategy::StrategyEngine   strategy{sor};
     trading::strategy::MomentumStrategy momentum{strategy.ctx()};
+    trading::strategy::MeanReversionStrategy mean_rev{strategy.ctx()};
     strategy.add_strategy(&momentum);
+    strategy.add_strategy(&mean_rev);
+    strategy.add_exec_listener(&momentum);
+    strategy.add_exec_listener(&mean_rev);
+    exec_report_router.add_listener(strategy);
     trading::feed::FeedHandler          feed{strategy};
+
+    // pre-create venue slot so SE can look up symbols before first packet
+    const hft::IVenueState* vs = feed.ensure_venue(hft::VenueId{0});
+    const hft::IVenueState* venue_arr[] = {vs};
+    strategy.init_from(std::span<const hft::IVenueState*>{venue_arr, 1});
 
     // --- UDP receive loop ---
     hft::net::UdpReceiver receiver{static_cast<uint16_t>(signal_port)};
