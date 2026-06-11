@@ -8,8 +8,9 @@
 using namespace exchange::matching;
 using namespace hft::protocol::ouch42;
 using hft::common::swap32;
-using hft::common::swap64;
 
+// Incoming OUCH orders are still big-endian on the wire — build them with swap32.
+// MatchResult OUTPUT (Accept/Fill) is now host-order semantic structs — assert directly.
 static EnterOrderMessage make_order(char side, uint32_t shares, uint32_t price,
                                     const char* stock8 = "AAPL    ") {
     static int seq = 0;
@@ -23,8 +24,8 @@ static EnterOrderMessage make_order(char side, uint32_t shares, uint32_t price,
     return o;
 }
 
-// After any order, the acceptance message must carry message_type 'A',
-// a non-zero exchange-assigned order_reference_number, and a non-null order_state.
+// Any accepted order must produce an Accept carrying a non-zero exchange order id
+// and echoing the original order quantity.
 TEST(MatchingEngineTest, PopulatesOrderAccepted) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
@@ -32,12 +33,11 @@ TEST(MatchingEngineTest, PopulatesOrderAccepted) {
     engine.process_order(make_order('B', 10, 10000), result);
 
     ASSERT_TRUE(result.accepted.has_value());
-    EXPECT_EQ(result.accepted->message_type, 'A');
-    EXPECT_NE(swap64(result.accepted->order_reference_number), 0u);
-    EXPECT_NE(result.accepted->order_state, '\0');
+    EXPECT_NE(result.accepted->order_reference_number, 0u);
+    EXPECT_EQ(result.accepted->order_quantity, 10u);
 }
 
-// A single limit order into an empty book must not produce an execution report.
+// A single limit order into an empty book must not produce any fills.
 TEST(MatchingEngineTest, RestingOrderDoesNotExecute) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
@@ -47,39 +47,36 @@ TEST(MatchingEngineTest, RestingOrderDoesNotExecute) {
     EXPECT_TRUE(result.executions.empty());
 }
 
-// A buy at >= the resting ask price must produce an OrderExecuted 'E' with the
-// correct executed_shares and executed_price.
+// A buy at >= the resting ask price must produce one Fill with the correct
+// shares and price (host-order, no swap).
 TEST(MatchingEngineTest, CrossesAndExecutes) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
     engine.process_order(make_order('S', 10, 10000), result);
-    EXPECT_TRUE(result.executions.empty());  // resting ask — no execution yet
+    EXPECT_TRUE(result.executions.empty());  // resting ask — no fill yet
 
     engine.process_order(make_order('B', 10, 10000), result);
 
     ASSERT_EQ(result.executions.size(), 1u);
-    EXPECT_EQ(result.executions[0].message_type, 'E');
-    EXPECT_EQ(swap32(result.executions[0].executed_shares), 10u);
-    EXPECT_EQ(swap32(result.executions[0].executed_price), 10000u);
+    EXPECT_EQ(result.executions[0].shares, 10u);
+    EXPECT_EQ(result.executions[0].price, 10000);
 }
 
-// A marketable buy that crosses two ask levels must fill the cheaper one first
-// (price priority before time priority).
+// A marketable buy crossing two ask levels fills the cheaper one first.
 TEST(MatchingEngineTest, PriceTimePriority) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
     engine.process_order(make_order('S', 5, 9900),  result);  // P1 — cheaper
-    engine.process_order(make_order('S', 5, 10100), result);  // P2 — more expensive
+    engine.process_order(make_order('S', 5, 10100), result);  // P2 — pricier
 
     engine.process_order(make_order('B', 10, 10200), result);
 
     ASSERT_FALSE(result.executions.empty());
-    EXPECT_EQ(result.executions[0].message_type, 'E');
-    EXPECT_EQ(swap32(result.executions[0].executed_price), 9900u);  // P1 fills first
+    EXPECT_EQ(result.executions[0].price, 9900);  // P1 fills first
 }
 
-// A buy of 10 against a resting ask of 4 fills 4 immediately; the remaining 6
-// rest on the bid side, proven by a subsequent crossing sell of 6.
+// A buy of 10 against a resting ask of 4 fills 4; the remaining 6 rest on the bid,
+// proven by a subsequent crossing sell of 6.
 TEST(MatchingEngineTest, PartialFillLeavesRemainder) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
@@ -87,19 +84,15 @@ TEST(MatchingEngineTest, PartialFillLeavesRemainder) {
 
     engine.process_order(make_order('B', 10, 10000), result);
     ASSERT_EQ(result.executions.size(), 1u);
-    EXPECT_EQ(result.executions[0].message_type, 'E');
-    EXPECT_EQ(swap32(result.executions[0].executed_shares), 4u);
+    EXPECT_EQ(result.executions[0].shares, 4u);
 
     // 6 should be resting on the bid now
     engine.process_order(make_order('S', 6, 10000), result);
     ASSERT_EQ(result.executions.size(), 1u);
-    EXPECT_EQ(result.executions[0].message_type, 'E');
-    EXPECT_EQ(swap32(result.executions[0].executed_shares), 6u);
+    EXPECT_EQ(result.executions[0].shares, 6u);
 }
 
-// Orders for different instruments must NOT cross each other. A resting AAPL ask
-// and a crossing-priced MSFT buy live in separate books — the MSFT buy must rest,
-// not execute against AAPL. This is the bug per-instrument dispatch fixes.
+// Orders for different instruments must NOT cross each other.
 TEST(MatchingEngineTest, DifferentSymbolsDoNotCross) {
     MatchingEngine engine{{"AAPL", "MSFT", "NVDA"}};
     MatchResult result;
@@ -107,12 +100,10 @@ TEST(MatchingEngineTest, DifferentSymbolsDoNotCross) {
     engine.process_order(make_order('S', 10, 10000, "AAPL    "), result);  // AAPL ask
     EXPECT_TRUE(result.executions.empty());
 
-    // A MSFT buy at a price that WOULD cross the AAPL ask must not match it.
-    engine.process_order(make_order('B', 10, 10000, "MSFT    "), result);
-    EXPECT_TRUE(result.executions.empty());
+    engine.process_order(make_order('B', 10, 10000, "MSFT    "), result);  // MSFT buy
+    EXPECT_TRUE(result.executions.empty());                                // must NOT hit AAPL
 
-    // Proof MSFT's own book is intact: a MSFT sell now crosses the resting MSFT buy.
-    engine.process_order(make_order('S', 10, 10000, "MSFT    "), result);
+    engine.process_order(make_order('S', 10, 10000, "MSFT    "), result);  // MSFT sell
     ASSERT_EQ(result.executions.size(), 1u);
-    EXPECT_EQ(swap32(result.executions[0].executed_shares), 10u);
+    EXPECT_EQ(result.executions[0].shares, 10u);
 }

@@ -43,6 +43,7 @@ private:
                   hft::Price P,
                   hft:: Quantity Q,
                   const char* token,
+                  size_t book_idx,
                   hft::OrderBook<N>& book,
                   MatchResult& out_result);
 
@@ -70,10 +71,6 @@ public:
         MatchResult& out_result
     ) override;
 
-    void process_replace_order(
-        const hft::protocol::ouch42::ReplaceOrderMessage& order,
-        MatchResult& out_result
-    ) override;
 
     hft::Side to_side(char c){
         return c == 'B' ? hft::Side::Buy : hft::Side::Sell;

@@ -9,6 +9,8 @@
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wclass-memaccess"
+#pragma GCC diagnostic ignored "-Wdeprecated-copy"
+#pragma GCC diagnostic ignored "-Warray-bounds"
 #include "hft/external/btree/map.h"
 #pragma GCC diagnostic pop
 
@@ -96,7 +98,7 @@ public:
         return res;
     }
 
-    OrderID front_order_id(Side side) override{
+    OrderId front_order_id(Side side) override{
         if(side == Side::Buy){
             if(bids_.empty()) return 0;
             auto head = bids_.begin()->second.head;
@@ -106,7 +108,7 @@ public:
         }
 
         if(asks_.empty()) return 0;
-        auto head = asks_begin()->second.head;
+        auto head = asks_.begin()->second.head;
 
         if(!head.valid()) return 0;
         return pool.deref(head)->order_id;
@@ -178,7 +180,7 @@ private:
     }
 
     template <typename T, typename I>
-    ExecutionFill execute_order_(T& tree, OrderId order_id, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
+    ExecutionFill execute_order_(T& tree, OrderId /*order_id*/, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
         auto it = tree.find(node->price);
         if (it == tree.end()) return ExecutionFill{};
         PriceLevel& level = it->second;

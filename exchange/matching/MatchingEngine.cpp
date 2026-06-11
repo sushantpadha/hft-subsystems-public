@@ -55,6 +55,7 @@ void MatchingEngine::do_enter(hft::Side S,
                 hft::Price P, 
                 hft::Quantity Q, 
                 const char* token, 
+                size_t book_idx,
                 hft::OrderBook<N>& book, 
                 MatchResult& out_result){
     
@@ -65,24 +66,35 @@ void MatchingEngine::do_enter(hft::Side S,
         while(qty_left > 0){
             hft::BBO b = book.get_bbo();
 
-            if(b.ask_size == 0 || limit_price > b.bid_price) break;
+            if(b.bid_size == 0 || limit_price > b.bid_price) break;
 
             hft::OrderId curr = book.front_order_id(hft::Side::Buy);
             hft::ExecutionFill fill = book.execute_order(curr,qty_left);
 
-            hft::protocol::ouch42::OrderExecutedMessage exec{};
-            exec.message_type = 'E';
-            exec.executed_shares = hft::common::swap32((uint32_t)fill.qty);
-            exec.executed_price = hft::common::swap32((uint32_t)fill.price);
-            exec.match_number = hft::common::swap64(next_match_id_++);
-            exec.liquidity_flag = 'R';
+            Fill exec{};
+            exec.order_reference_number = ref;
+            exec.shares = fill.qty;
+            exec.price = fill.price;
+            exec.match_id = next_match_id_++;
+            exec.role = hft::LiquidityRole::Taker;
+            std::memcpy(exec.user_order_token.data(),token,14);
             
-            std::memcpy(exec.user_order_token,token,14);
             out_result.executions.push_back(exec);
-
-            qty_left = fill.qty;
+            qty_left -= fill.qty;
         }
 
+        if(qty_left > 0){
+            book.add_order(S,ref,limit_price,qty_left);
+            token_to_id_[std::string(token,14)] = {ref,book_idx,S};
+        }
+
+        Accept a{};
+        std::memcpy(a.user_order_token.data(),token,14);
+        a.order_reference_number = ref;
+        a.buy_sell_indicator = S;
+        a.price = P;
+        a.order_quantity = Q;
+        out_result.accepted = a;
         return;
     }
     
@@ -94,24 +106,53 @@ void MatchingEngine::do_enter(hft::Side S,
         hft::OrderId curr = book.front_order_id(hft::Side::Sell);
         hft::ExecutionFill fill = book.execute_order(curr, qty_left);
 
-        hft::protocol::ouch42::OrderExecutedMessage exec{};
-        exec.message_type = 'E';
-        exec.executed_shares = hft::common::swap32((uint32_t)fill.qty);
-        exec.executed_price = hft::common::swap32((uint32_t)fill.price);
-        exec.match_number = hft::common::swap64(next_match_id_++);
-        exec.liquidity_flag = 'R';
-        
-        std::memcpy(exec.user_order_token,token,14);
+        Fill exec{};
+        exec.order_reference_number = ref;
+        exec.shares = fill.qty;
+        exec.price = fill.price;
+        exec.match_id = next_match_id_++;
+        exec.role = hft::LiquidityRole::Taker;
+        std::memcpy(exec.user_order_token.data(),token,14); 
+
         out_result.executions.push_back(exec);
 
-        qty_left = fill.qty;
+        qty_left -= fill.qty;
     }
+
+    if(qty_left > 0){
+        book.add_order(S,ref,limit_price,qty_left);
+        token_to_id_[std::string(token,14)] = {ref,book_idx,S};
+    }
+
+    Accept a{};
+    std::memcpy(a.user_order_token.data(),token,14);
+    a.order_reference_number = ref;
+    a.buy_sell_indicator = S;
+    a.price = P;
+    a.order_quantity = Q;
+    out_result.accepted = a;
+    return;
 }
 
 void MatchingEngine::do_cancel(const char* token, 
                 hft::Quantity cancel_qty, 
                 MatchResult& out_result){
-    auto it = token_to_id_.find(token)
+    auto it = token_to_id_.find(std::string(token,14));
+
+    if(it == token_to_id_.end()) return;
+
+    OrderRef ref = it->second;
+    auto& book = books_[ref.book_idx];
+
+    bool ok = book.cancel_order(ref.id);
+    if(!ok) return;
+    token_to_id_.erase(it);
+
+    Cancel c{};
+    std::memcpy(c.user_order_token.data(),token,14);
+    c.order_reference_number = ref.id;
+    c.canceled_shares = cancel_qty;
+    out_result.cancelled = c; 
 }
 
 void MatchingEngine::process_order(
@@ -145,6 +186,21 @@ void MatchingEngine::process_order(
 //     char buy_sell_indicator;
 // };
     out_result.clear();
+    auto idx = find_sym(mix(symbol_int(order.stock)));
+    auto ref = next_order_ref_++;
+    do_enter(to_side(order.buy_sell_indicator),
+            ref,
+            to_price(order.price),
+            hft::common::swap32(order.shares),
+            order.user_order_token,
+            idx,
+            books_[idx],
+            out_result);
+}
+
+void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, MatchResult& out_result){
+    out_result.clear();
+    do_cancel(order.user_order_token,hft::common::swap32(order.shares),out_result);
 }
 
 }  // namespace exchange::matching
