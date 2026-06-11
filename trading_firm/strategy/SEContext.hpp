@@ -53,6 +53,10 @@ struct SEContext {
         return active_count[vid] >= ACTIVE_CNT_THRESHOLD;
     }
 
+    SymbolId lookup_symbol(const BookUpdate &u) const noexcept {
+        return states[u.venue_id]->lookup_symbol(u.symbol);
+    }
+
     // -- metric accessors (call only after isActive + roll_slow.full) --
     // ! double the real value to not lose precision
     Price mid(uint32_t idx) const noexcept {
