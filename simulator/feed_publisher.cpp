@@ -58,7 +58,7 @@ int main() {
             msg.price                  = swap32(static_cast<uint32_t>(price_dist(gen)));
 
             std::array<std::byte, sizeof(msg)> body{};
-            encode_add_order(msg, body);
+            encode_order(msg, body);
             const size_t n = frame('A', body, next_seq++, datagram);
             sender.send({datagram.data(), n});
 
@@ -75,7 +75,7 @@ int main() {
             msg.match_number           = swap64(order_ref + 5000);
 
             std::array<std::byte, sizeof(msg)> body{};
-            encode_executed(msg, body);
+            encode_order(msg, body);
             const size_t n = frame('E', body, next_seq++, datagram);
             sender.send({datagram.data(), n});
         }

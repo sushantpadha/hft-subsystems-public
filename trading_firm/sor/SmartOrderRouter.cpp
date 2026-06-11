@@ -29,4 +29,21 @@ void SmartOrderRouter::route_order(
     (void)next_token_id_;
 }
 
+void SmartOrderRouter::on_order_accepted(
+    const hft::protocol::ouch42::OrderAcceptedMessage& msg
+) {(void)msg;}
+
+void SmartOrderRouter::on_order_executed(
+    const hft::protocol::ouch42::OrderExecutedMessage& msg
+) {(void)msg;}
+
+void SmartOrderRouter::on_order_cancelled(
+    const hft::protocol::ouch42::OrderCancelledMessage& msg
+) {(void)msg;}
+
+void SmartOrderRouter::on_order_rejected(
+    const hft::protocol::ouch42::OrderRejectedMessage& msg
+) {(void)msg;}
+
+
 }  // namespace trading::sor
