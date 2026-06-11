@@ -15,8 +15,8 @@
 #include "hft/symbol.hpp"
 #include "hft/protocol/itch_codec.hpp"
 #include "hft/protocol/sequence.hpp"
+#include "hft/order_book.hpp"
 #include <unordered_map>
-#include "SomeBook.hpp"
 
 #include <memory>
 
@@ -24,7 +24,8 @@ namespace trading::feed {
 
 namespace itch = hft::protocol::itch50;
 using hft::BookUpdate, hft::IVenueState, hft::Price, hft::Quantity, hft::Symbol, hft::Side, hft::SymbolId,
-    hft::ExecutionFill, hft::VenueId, hft::OrderId;
+    hft::ExecutionFill, hft::VenueId, hft::OrderId, hft::DepthEntry;
+using OrderBook = hft::OrderBook<>;
 
 class VenueSlot : public hft::IVenueState
 {
@@ -44,8 +45,7 @@ class VenueSlot : public hft::IVenueState
 
     virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const override;
 
-    virtual Quantity depth_qty(const Symbol &, Side, int level) const override;
-    virtual Price depth_price(const Symbol &, Side, int level) const override;
+    virtual DepthEntry depth_at(const Symbol &, Side, int level) const override; // ! custom impl coz implementation is book-specific
 
     virtual bool add_order(const Symbol &, Side, OrderId, Price, Quantity) override;
 
@@ -59,7 +59,7 @@ class VenueSlot : public hft::IVenueState
   private:
     hft::SymbolTable &symtab_;
     VenueId id_;
-    hft::FixedVector<SomeBook<1024>, hft::MAX_SYMBOLS> books_{};
+    hft::FixedVector<OrderBook, hft::MAX_SYMBOLS> books_{};
     std::unordered_map<OrderId, SymbolId> orders_syms_{}; // ! optimize?
     bool stale_{};
     hft::protocol::SequenceTracker seq_{};

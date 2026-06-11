@@ -47,7 +47,7 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
     hft::BBO bbo{};
     // get_bbo() is non-const on IOrderBook — requires const_castExecutionFill
     if (sid != hft::INVALID_SYMBOL_ID && (std::size_t)sid < books_.size())
-        bbo = const_cast<SomeBook<1024> &>(books_[sid]).get_bbo();
+        bbo = const_cast<OrderBook &>(books_[sid]).get_bbo();
 
     BookUpdate u{};
     u.symbol    = sym;
@@ -66,16 +66,13 @@ BookUpdate VenueSlot::build_update(const Symbol &sym, uint64_t recv_ns,
     return u;
 }
 
-Quantity VenueSlot::depth_qty(const Symbol &sym, Side side, int level) const {
+// ! TODO @SuPythony - this VenueSlot uses your hft::OrderBook<> as OrderBook so
+// ! implementing a depth_at method using OrderBook internals is appropriate here
+// ! go ahead broski
+DepthEntry VenueSlot::depth_at(const Symbol &sym, Side side, int level) const {
     const SymbolId sid = symtab_.lookup(sym);
-    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return 0u;
-    return books_[sid].depth_at(side, level).second;
-}
-
-Price VenueSlot::depth_price(const Symbol &sym, Side side, int level) const {
-    const SymbolId sid = symtab_.lookup(sym);
-    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return {};
-    return books_[sid].depth_at(side, level).first;
+    if (sid == hft::INVALID_SYMBOL_ID || (std::size_t)sid >= books_.size()) return {0,0};
+    return {0,0};
 }
 
 bool VenueSlot::add_order(const Symbol &sym, Side side,
