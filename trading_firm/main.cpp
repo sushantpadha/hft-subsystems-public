@@ -42,6 +42,7 @@
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
+#include "execution_report_router/ExecutionReportRouter.hpp"
 
 using namespace hft::common;
 using namespace hft::protocol::ouch42;
@@ -62,15 +63,17 @@ static void on_signal(int) { g_stop = 1; }
 // ---------------------------------------------------------------------------
 struct TcpVenueClient : public hft::IVenueClient {
     trading::risk::RiskGateway& risk_;
+    trading::exec_listener::ExecutionReportRouter& exec_report_router_;
     int          fd_{-1};
     bool         connected_{false};
     uint64_t     next_token_{100000};
     std::mutex   send_mu_;
     std::thread  recv_thread_;
 
+
     TcpVenueClient(trading::risk::RiskGateway& risk,
-                   const std::string& ip, int port)
-        : risk_(risk)
+                   const std::string& ip, int port, trading::exec_listener::ExecutionReportRouter& exec_report_router)
+        : risk_(risk), exec_report_router_(exec_report_router)
     {
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) { std::cerr << "[venue_client] socket() failed\n"; return; }
@@ -113,13 +116,6 @@ struct TcpVenueClient : public hft::IVenueClient {
         msg.message_type ='X';
         msg.shares = swap32( order.shares);
        
-        char reject_reason{};
-        // if (!risk_.validate_order(msg, &reject_reason)) {
-        //     std::cerr << "[venue_client] Risk REJECTED order (reason="
-        //               << reject_reason << ")\n";
-        //     return {hft::SendStatus::QueueFull};
-        // }
-
         std::array<std::byte, sizeof(msg)> buf{};
         hft::protocol::ouch42::encode_cancel_order(msg, buf);
 
@@ -154,15 +150,6 @@ struct TcpVenueClient : public hft::IVenueClient {
         msg.price = swap32(order.price);
         msg.display = 'Y';
         msg.minimum_quantity = swap32(order.minimum_quantity);
-        
-
-        // char reject_reason{};
-        // if (!risk_.validate_order(msg, &reject_reason)) {
-        //     std::cerr << "[venue_client] Risk REJECTED order (reason="
-        //               << reject_reason << ")\n";
-        //     return {hft::SendStatus::QueueFull};
-        // }
-
         std::array<std::byte, sizeof(msg)> buf{};
         encode_replace_order(msg, buf);
 
@@ -299,14 +286,17 @@ int main(int argc, char** argv) {
    
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port};
-    venue_clients[0].client = &venue;
-    venue_clients[0].id = 1;
-    venue_clients[0].name="Tcp venue client";
-    venue_clients[0].port = signal_port;
-    venue_clients[0].ip = exchange_ip.c_str();
-    trading::sor::SmartOrderRouter sor{venue_clients};
-    sor.add_venue(&venue);
+    trading::exec_listener::ExecutionReportRouter exec_report_router;
+    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
+    std::string venue_name{"TCP"};
+    hft::FixedVector<hft::VenueDetails, 8> venue_details;
+    venue_details[0].client = &venue;
+    venue_details[0].id = 1;
+    venue_details[0].ip = exchange_ip.c_str();
+    venue_details[0].name =  venue_name.c_str();
+    venue_details[0].port = exchange_port;
+    
+    trading::sor::SmartOrderRouter sor{venue_details};
     trading::strategy::StrategyEngine strategy{sor};
     trading::feed::FeedHandler        feed{strategy};
 

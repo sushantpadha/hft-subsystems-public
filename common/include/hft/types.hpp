@@ -10,6 +10,11 @@ using Price    = int64_t;
 using Quantity = uint32_t;
 using OrderId  = uint64_t;
 
+struct DepthEntry {
+    Price price;
+    Quantity qty;
+};
+
 enum class Side : uint8_t {
     Buy,
     Sell,

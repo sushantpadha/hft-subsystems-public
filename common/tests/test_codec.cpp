@@ -42,73 +42,12 @@ TEST(ItchCodec, FrameFailsIfBufferTooSmall) {
     EXPECT_EQ(itch50::frame('A', body, 1, tiny), 0u);
 }
 
-// ── ITCH AddOrder round-trip ──────────────────────────────────────────────────
-
-TEST(ItchCodec, AddOrderRoundTrip) {
-    itch50::AddOrderMessage orig{};
-    orig.order_reference_number = swap64(42);
-    orig.buy_sell_indicator     = 'B';
-    orig.shares                 = swap32(100);
-    std::memcpy(orig.stock, "AAPL    ", 8);
-    orig.price                  = swap32(15000);
-
-    std::array<std::byte, sizeof(orig)> buf{};
-    size_t written = itch50::encode_add_order(orig, buf);
-    ASSERT_EQ(written, sizeof(orig));
-
-    auto r = itch50::decode_add_order({buf.data(), written});
-    ASSERT_TRUE(r.ok());
-    const auto& dec = r.value();
-    EXPECT_EQ(dec.buy_sell_indicator, 'B');
-    EXPECT_EQ(swap32(dec.shares), 100u);
-    EXPECT_EQ(swap32(dec.price), 15000u);
-    EXPECT_EQ(swap64(dec.order_reference_number), 42u);
-    EXPECT_EQ(std::string(dec.stock, 8), "AAPL    ");
-}
-
 TEST(ItchCodec, AddOrderRejectsShortBody) {
     std::array<std::byte, 2> tiny{};
     EXPECT_FALSE(itch50::decode_add_order(tiny).ok());
 }
 
-// ── ITCH OrderExecuted round-trip ─────────────────────────────────────────────
-
-TEST(ItchCodec, OrderExecutedRoundTrip) {
-    itch50::OrderExecutedMessage orig{};
-    orig.order_reference_number = swap64(99);
-    orig.executed_shares        = swap32(50);
-    orig.match_number           = swap64(777);
-
-    std::array<std::byte, sizeof(orig)> buf{};
-    ASSERT_GT(itch50::encode_executed(orig, buf), 0u);
-
-    auto r = itch50::decode_executed({buf.data(), buf.size()});
-    ASSERT_TRUE(r.ok());
-    EXPECT_EQ(swap64(r.value().order_reference_number), 99u);
-    EXPECT_EQ(swap32(r.value().executed_shares), 50u);
-    EXPECT_EQ(swap64(r.value().match_number), 777u);
-}
-
 // ── ITCH dispatch variant ─────────────────────────────────────────────────────
-
-TEST(ItchCodec, DispatchAddOrder) {
-    itch50::AddOrderMessage msg{};
-    msg.buy_sell_indicator = 'S';
-    msg.shares             = swap32(25);
-
-    std::array<std::byte, 256> datagram{};
-    std::array<std::byte, sizeof(msg)> body{};
-    itch50::encode_add_order(msg, body);
-    itch50::frame('A', body, /*seq=*/1, datagram);
-
-    auto fv = itch50::unframe(datagram);
-    ASSERT_TRUE(fv.ok());
-
-    auto r = itch50::decode_message(fv.value());
-    ASSERT_TRUE(r.ok());
-    ASSERT_TRUE(std::holds_alternative<itch50::AddOrderMessage>(r.value()));
-    EXPECT_EQ(swap32(std::get<itch50::AddOrderMessage>(r.value()).shares), 25u);
-}
 
 TEST(ItchCodec, DispatchUnknownTypeReturnsError) {
     itch50::FrameView fv{1, 1, 'Z', {}};

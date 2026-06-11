@@ -77,22 +77,22 @@ void SmartOrderRouter::add_venue_details(hft::FixedVector<hft::VenueDetails, 8> 
 }
 
 void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage& msg){
-     total_orders_.fetch_add(msg.minimum_quantity,std::memory_order_relaxed);
+     total_orders_.fetch_add(msg.shares,std::memory_order_relaxed);
 }
    void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
 {
      total_fills_.fetch_add(hft::common::swap32(msg.executed_shares), std::memory_order_relaxed);
      uint32_t actual_price = reference_to_price[std::string(msg.user_order_token)];
-     total_slip_.fetch_add(actual_price-msg.executed_price);
+     total_slip_.fetch_add((int)actual_price-(int)hft::common::swap32(msg.executed_price));
 
 }
 
 void SmartOrderRouter::on_order_rejected(const hft::protocol::ouch42::OrderRejectedMessage& msg){
-    
+    (void)msg;
 }
 void SmartOrderRouter::on_order_cancelled(const hft::protocol::ouch42::OrderCancelledMessage& msg)
 {
-    total_orders_.fetch_sub(msg.canceled_shares);
+    total_orders_.fetch_sub(hft::common::swap32(msg.canceled_shares));
 
 }
 
@@ -106,5 +106,7 @@ double SmartOrderRouter::get_fill_rate(){
 double SmartOrderRouter::get_average_slip(){
     return (double)total_slip_.load()/total_orders_.load();
 }
+
+
 
 }  // namespace trading::sor

@@ -23,6 +23,14 @@ public:
         const ParentOrder& parent,
         FixedVector<ChildOrder, 16>& out_child_orders
     ) = 0;
+    virtual void route_order(
+        const CancelOrder& parent,
+        FixedVector<CancelOrder, 16>& out_child_orders
+    ) = 0;
+    virtual void route_order(
+        const ReplaceOrder& parent,
+        FixedVector<ReplaceOrder, 16>& out_child_orders
+    ) = 0;
 };
 
 }  // namespace hft

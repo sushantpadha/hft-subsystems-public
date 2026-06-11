@@ -31,11 +31,11 @@ TEST(FeedHandlerTest, BasicBbo) {
 
     // MoldUDP-lite framed datagram: [MoldUdpLiteHeader][MessageHeader][AddOrder]
     std::array<std::byte, sizeof(msg)> body{};
-    encode_add_order(msg, body);
+    encode_order(msg, body);
     std::array<std::byte, 512> datagram{};
     const size_t n = frame('A', body, /*seq=*/1, datagram);
 
-    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n);
+    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
 
     EXPECT_EQ(sink.last_bbo.bid_price, 15000);   //! Price is int64_t directly
     EXPECT_EQ(sink.last_bbo.bid_size,  100u);    //! Quantity is uint32_t directly
@@ -126,10 +126,10 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         msg.order_reference_number = hft::common::swap64(1);
 
         std::array<std::byte, sizeof(msg)> body{};
-        encode_add_order(msg, body);
+        encode_order(msg, body);
         std::array<std::byte, 512> pkt{};
         const size_t n = frame('A', body, /*seq=*/1, pkt);
-        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n);
+        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
     }
 
     // OrderExecuted: ref=1, qty=40  (MoldUDP-lite framed, seq=2 — contiguous)
@@ -139,10 +139,10 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         msg.executed_shares = hft::common::swap32(40);
 
         std::array<std::byte, sizeof(msg)> body{};
-        encode_executed(msg, body);
+        encode_order(msg, body);
         std::array<std::byte, 512> pkt{};
         const size_t n = frame('E', body, /*seq=*/2, pkt);
-        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n);
+        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
     }
 
     EXPECT_EQ(sink.last_bbo.bid_size, 60u); //! Quantity is uint32_t directly

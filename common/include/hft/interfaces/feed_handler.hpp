@@ -19,9 +19,8 @@ public:
 
     virtual const BookUpdate &bbo(const Symbol &) const = 0;
 
-    // level 0 is top of book. An empty level returns 0 qty / 0 price.
-    virtual Quantity depth_qty(const Symbol &, Side, int level) const = 0;
-    virtual Price depth_price(const Symbol &, Side, int level) const = 0;
+    // general call; depth_qty and depth_price are just aliases
+    virtual DepthEntry depth_at(const Symbol &, Side, int level) const = 0;
 };
 
 class IFeedHandler {
