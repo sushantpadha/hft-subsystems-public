@@ -120,6 +120,13 @@ inline size_t encode_order(const T& msg, std::span<std::byte> out) {
     return sizeof(msg);
 }
 
+inline size_t encode_add_order(const AddOrderMessage& msg, std::span<std::byte> out) {
+    return encode_order(msg, out);
+}
+inline size_t encode_executed(const OrderExecutedMessage& msg, std::span<std::byte> out) {
+    return encode_order(msg, out);
+}
+
 
 // ── dispatch variant ─────────────────────────────────────────────────────────
 

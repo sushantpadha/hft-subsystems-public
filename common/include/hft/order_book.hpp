@@ -9,6 +9,7 @@
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wclass-memaccess"
+#pragma GCC diagnostic ignored "-Wdeprecated-copy"
 #include "hft/external/btree/map.h"
 #pragma GCC diagnostic pop
 
@@ -164,7 +165,7 @@ private:
     }
 
     template <typename T, typename I>
-    ExecutionFill execute_order_(T& tree, OrderId order_id, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
+    ExecutionFill execute_order_(T& tree, [[maybe_unused]] OrderId order_id, Quantity qty, Side aggr, OrderNode* node, typename ObjectPool<OrderNode, N>::Handle node_handle, I order_iter) {
         auto it = tree.find(node->price);
         if (it == tree.end()) return ExecutionFill{};
         PriceLevel& level = it->second;
