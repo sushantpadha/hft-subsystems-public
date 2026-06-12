@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -213,14 +214,18 @@ struct Config {
 
 // Publish a symmetric two-sided book with `depth` levels each side.
 // bid_top / ask_top are the best bid/ask prices; levels step by `tick`.
-[[maybe_unused]] static void publish_baseline(VenueStream& vs, const std::string& sym,
-                              double bid_top, double ask_top,
-                              double tick, int depth, uint32_t qty_per_level) {
-    for (int i = 0; i < depth; ++i)
-        vs.add_order('S', ask_top + i * tick, qty_per_level, sym);
-    for (int i = 0; i < depth; ++i)
-        vs.add_order('B', bid_top - i * tick, qty_per_level, sym);
-}
+// [[maybe_unused]] static void publish_baseline(VenueStream& vs, const std::string& sym,
+//                               double bid_top, double ask_top,
+//                               double tick, int depth, uint32_t qty_per_level) {
+//     for (int i = 0; i < depth; ++i)
+//         vs.add_order('S', ask_top + i * tick, qty_per_level, sym);
+//     for (int i = 0; i < depth; ++i)
+//         vs.add_order('B', bid_top - i * tick, qty_per_level, sym);
+// }
+
+// (Baseline seeding for the OUCH agent lives in `seed_baseline`, defined after
+//  OuchVenueClient — this stray copy referenced the struct before it existed and
+//  called an add_order() the OUCH client doesn't have.)
 
 // Emit `duration_ms` worth of baseline noise (one tick every ~10 ms).
 [[maybe_unused]]
@@ -358,6 +363,7 @@ struct InjectCtx {
     OuchVenueClient*                  client_a{};   // concrete: exposes send_order + cancel
     OuchVenueClient*                  client_b{};   // only used by xvenue
     const trading::feed::FeedHandler* feed{};
+    std::mutex*                       book_mtx{};   // guards reads of the live book
     hft::VenueId                      venue_a{1};
     hft::VenueId                      venue_b{2};
     std::string                       sym;
@@ -365,6 +371,27 @@ struct InjectCtx {
     bool                              decoy{false};
     std::mt19937*                     rng{};
 };
+
+// Seed a symmetric baseline book on the exchange by sending passive OUCH orders.
+// Plan B scaffolding: the exchange book starts empty, and a signal needs resting
+// liquidity to tilt and to sweep — the agent plays the resting market makers.
+static void seed_baseline(OuchVenueClient& c, const std::string& sym,
+                          double bid_top, double ask_top, double tick,
+                          int depth, uint32_t qty, hft::VenueId venue) {
+    const hft::Symbol s = to_symbol(sym);
+    auto post = [&](hft::Side side, double px) {
+        hft::ChildOrder o{};
+        o.symbol   = s;
+        o.side     = side;
+        o.price    = static_cast<hft::Price>(to_ticks(px));
+        o.quantity = qty;
+        o.tif      = hft::TimeInForce::Day;
+        o.venue_id = venue;
+        c.send_order(o);
+    };
+    for (int i = 0; i < depth; ++i) post(hft::Side::Sell, ask_top + i * tick);
+    for (int i = 0; i < depth; ++i) post(hft::Side::Buy,  bid_top - i * tick);
+}
 
 // ---------------------------------------------------------------------------
 // Groups 3 & 4: implement the four functions below — GRADED, your own work.
@@ -399,24 +426,52 @@ struct InjectCtx {
 static void inject_imbalance(InjectCtx& ctx) {
     const hft::Symbol sym = to_symbol(ctx.sym);
     constexpr int TOP_N = 3;
-    const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
-    if (!st) {
-        std::cerr << "[imbalance] get_venue_state() is null — Group 1 has not yet "
-                     "implemented depth reads; cannot size the signal.\n";
+
+    // (a) Seed baseline liquidity, then wait until our feed reflects it — the
+    //     orders must round-trip exchange -> matching engine -> MD publisher ->
+    //     our feed thread before get_venue_state() shows any depth.
+    seed_baseline(*ctx.client_a, ctx.sym, 100.01, 100.02, 0.01, TOP_N, 10, ctx.venue_a);
+    for (int i = 0; i < 200; ++i) {  // ~2s cap
+        bool ready = false;
+        {
+            std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+            const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+            ready = st && st->depth_at(sym, hft::Side::Sell, 0).qty > 0;
+        }
+        if (ready) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Snapshot the book under the lock — the feed thread mutates it concurrently,
+    // and get_venue_state() returns a pointer INTO that live structure, so we copy
+    // out the scalars we need and never deref the pointer outside the lock.
+    hft::Quantity bid_vol = 0, ask_vol = 0;
+    hft::Price    best_bid = 0, best_ask = 0;
+    bool          have_book = false;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+        if (st) {
+            have_book = true;
+            for (int lvl = 0; lvl < TOP_N; ++lvl) {
+                bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
+                ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
+            }
+            best_bid = st->depth_at(sym, hft::Side::Buy,  0).price;
+            best_ask = st->depth_at(sym, hft::Side::Sell, 0).price;
+        }
+    }
+    if (!have_book) {
+        std::cerr << "[imbalance] no venue state yet — is the exchange publishing "
+                     "ITCH on the --base-port this agent is listening on?\n";
         return;
     }
-    hft::Quantity bid_vol = 0, ask_vol = 0;
-    for (int lvl = 0; lvl < TOP_N; ++lvl) {
-        bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
-        ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
-    }
-    const hft::Price best_bid = st->depth_at(sym, hft::Side::Buy,  0).price;
-    const hft::Price best_ask = st->depth_at(sym, hft::Side::Sell, 0).price;
+
     hft::Quantity x = (bid_vol == 0) ? 1 : bid_vol;
     while (3 * x <= 7 * ask_vol) x *= 2;
     const hft::Quantity extra = (x > bid_vol) ? (x - bid_vol) : 0;
 
-    if(extra>0){
+    if (extra > 0) {
         hft::ChildOrder big_bid{};
         big_bid.symbol   = sym;
         big_bid.side     = hft::Side::Buy;
@@ -432,11 +487,20 @@ static void inject_imbalance(InjectCtx& ctx) {
             return;
         }
     }
-    if(ctx.decoy) return;
+    if (ctx.decoy) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 
-    const hft::Quantity sweep_qty =
-        st->depth_at(sym, hft::Side::Sell, 0).qty + st->depth_at(sym, hft::Side::Sell, 1).qty;
+    // Re-read sweep size under the lock — do NOT reuse the earlier pointer, the
+    // book may have moved during the sleep.
+    hft::Quantity sweep_qty = 0;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+        if (st)
+            sweep_qty = st->depth_at(sym, hft::Side::Sell, 0).qty
+                      + st->depth_at(sym, hft::Side::Sell, 1).qty;
+    }
+
     hft::ChildOrder sweep{};
     sweep.symbol   = sym;
     sweep.side     = hft::Side::Buy;
@@ -539,6 +603,7 @@ int main(int argc, char** argv) {
     // nullptr stub) but must be made safe (single-writer / locking) once Group 1
     // implements depth reads.
     std::atomic<bool> stop{false};
+    std::mutex        book_mtx;   // guards the FeedHandler book: feed thread vs inject reads
     auto feed_loop = [&](uint16_t port, hft::VenueId vid) {
         hft::net::UdpReceiver rx{port};
         if (!rx.is_valid()) {
@@ -550,6 +615,7 @@ int main(int argc, char** argv) {
         while (!stop.load(std::memory_order_relaxed)) {
             auto r = rx.recv(buf);
             if (!r.ok()) continue;  // timeout / transient
+            std::lock_guard<std::mutex> lk(book_mtx);
             feed.handle_packet(reinterpret_cast<const char*>(buf.data()), r.value(), vid);
         }
     };
@@ -568,6 +634,7 @@ int main(int argc, char** argv) {
     ctx.client_a = &client_a;
     ctx.client_b = &client_b;
     ctx.feed     = &feed;
+    ctx.book_mtx = &book_mtx;
     ctx.venue_a  = hft::VenueId{1};
     ctx.venue_b  = hft::VenueId{2};
     ctx.gap_ms   = cfg.gap_ms;
