@@ -31,6 +31,7 @@ private:
     struct Owner{
         hft::ConnId conn;
         hft::OrderToken token;
+        hft::Quantity remaining;
     };
 
     std::unordered_map<hft::OrderId,Owner> id_to_owner_;

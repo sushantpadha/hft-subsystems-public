@@ -91,6 +91,8 @@ bool MatchingEngine::do_enter(hft::Side S,
             Taker.price = fill.price;
             Taker.conn_id = conn_id;
             Taker.match_id = mid;
+            Taker.at_display_price = true;
+            Taker.timestamp = hft::now();
             Taker.role = hft::LiquidityRole::Taker;
             std::memcpy(Taker.user_order_token.data(),token,14);
             
@@ -104,6 +106,8 @@ bool MatchingEngine::do_enter(hft::Side S,
             Maker.role = hft::LiquidityRole::Maker;
             Maker.conn_id = rconn;
             Maker.user_order_token = rtok;
+            Maker.at_display_price = true;
+            Maker.timestamp = hft::now();
 
             out_result.executions.push_back(Maker);
             qty_left -= fill.qty;
@@ -112,17 +116,23 @@ bool MatchingEngine::do_enter(hft::Side S,
                 token_to_id_.erase(std::string(rtok.data(),14));
                 id_to_owner_.erase(curr);
             }
+
+            else{
+                auto it = id_to_owner_.find(curr);
+                if(it != id_to_owner_.end()) it->second.remaining -= fill.qty;
+            }
         }
 
         if(qty_left > 0){
             book.add_order(S,ref,limit_price,qty_left);
             token_to_id_[std::string(token,14)] = {ref, book_idx, S};
             hft::OrderToken tok{}; std::memcpy(tok.data(),token,14);
-            id_to_owner_[ref] = {conn_id, tok};
+            id_to_owner_[ref] = {conn_id, tok, qty_left};
         }
 
         Accept a{};
         std::memcpy(a.user_order_token.data(),token,14);
+        a.timestamp = hft::now();
         a.order_reference_number = ref;
         a.buy_sell_indicator = S;
         a.price = P;
@@ -155,6 +165,8 @@ bool MatchingEngine::do_enter(hft::Side S,
         Taker.price = fill.price;
         Taker.conn_id = conn_id;
         Taker.match_id = mid;
+        Taker.at_display_price = true;
+        Taker.timestamp = hft::now();
         Taker.role = hft::LiquidityRole::Taker;
         std::memcpy(Taker.user_order_token.data(),token,14);
         
@@ -166,6 +178,8 @@ bool MatchingEngine::do_enter(hft::Side S,
         Maker.price = fill.price;
         Maker.match_id = mid;
         Maker.role = hft::LiquidityRole::Maker;
+        Maker.at_display_price = true;
+        Maker.timestamp = hft::now();
         Maker.conn_id = rconn;
         Maker.user_order_token = rtok;
 
@@ -176,13 +190,21 @@ bool MatchingEngine::do_enter(hft::Side S,
             token_to_id_.erase(std::string(rtok.data(),14));
             id_to_owner_.erase(curr);
         }
+
+        else{
+            auto it = id_to_owner_.find(curr);
+
+            if(it != id_to_owner_.end()){
+                it->second.remaining -= fill.qty;
+            }
+        }
     }
 
     if(qty_left > 0){
         book.add_order(S,ref,limit_price,qty_left);
         token_to_id_[std::string(token,14)] = {ref, book_idx, S};
         hft::OrderToken tok{}; std::memcpy(tok.data(),token,14);
-        id_to_owner_[ref] = {conn_id, tok};
+        id_to_owner_[ref] = {conn_id, tok,qty_left};
     }
 
     Accept a{};
@@ -264,7 +286,12 @@ void MatchingEngine::process_order(
             seq,
             books_[idx],
             out_result);
-
+    
+    if(out_result.accepted){
+        std::memcpy(out_result.accepted->symbol.data(),order.stock,8);
+        out_result.accepted->minimum_quantity = hft::common::swap32(order.minimum_quantity);
+        out_result.accepted->is_displayed = (order.display == 'Y');
+    }
 }
 
 void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, 
@@ -291,6 +318,11 @@ void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrd
 
     OrderRef r = it->second;
 
+    hft::Quantity rem = 0;
+
+    auto it2 = id_to_owner_.find(r.id);
+
+    if(it2 != id_to_owner_.end()) rem = it2->second.remaining;
     if(!books_[r.book_idx].cancel_order(r.id)) return;
 
     token_to_id_.erase(it);
@@ -299,8 +331,9 @@ void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrd
     Cancel c{};
     std::memcpy(c.user_order_token.data(),order.user_order_token,14);
     c.order_reference_number = r.id;
-    c.canceled_shares = hft::common::swap32(order.shares);
+    c.canceled_shares = rem;
     c.reason = hft::CancelReason::UserRequest;
+    c.timestamp = hft::now();
 
     out_result.cancelled = c;
 }
