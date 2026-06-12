@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "publisher/ItchTranslate.hpp"
 #include "hft/exchange_queue.hpp"
 #include "matching/MatchingEngine.hpp"
 
@@ -64,6 +65,7 @@ inline void sequencer_loop(hft::IngressRing* ingress, std::size_t n_conn,
 
 inline void worker_loop(exchange::matching::MatchingEngine& engine,
                         hft::PartitionRing& in, hft::OuchRing& out,
+                        hft::ItchRing& itch,
                         std::atomic<bool>& running) {
     hft::WorkItem w;
     auto push = [&](const hft::ResponseItem& r) {
@@ -79,6 +81,13 @@ inline void worker_loop(exchange::matching::MatchingEngine& engine,
         for (const auto& f : r.executions) push({f.conn_id, f});   
         if (r.cancelled) push({w.conn_id, *r.cancelled});
         if (r.rejected)  push({w.conn_id, *r.rejected});
+
+        hft::FixedVector<hft::ItchEvent,130> evs;
+        exchange::publisher::translate_itch(r,w.seq,evs);
+
+        for(const auto& e : evs){
+            while(!itch.try_push(e) && running.load(std::memory_order_relaxed)){ }
+        }
     }
 }
 

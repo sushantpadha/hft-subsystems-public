@@ -4,8 +4,18 @@
 #include "spsc_ring_buffer.hpp"
 #include "interfaces/matching_engine.hpp"
 #include "types.hpp"
+#include "hft/itch_50.hpp"
 
 namespace hft{
+
+struct ItchEvent{
+    hft::SeqNo seq;
+
+    std::variant<protocol::itch50::AddOrderMessage,
+                 protocol::itch50::OrderExecutedWithPriceMessage,
+                 protocol::itch50::OrderCancelMessage,
+                 protocol::itch50::OrderExecutedMessage> msg;
+};
 
 struct WorkItem{
     ConnId conn_id{};
@@ -36,4 +46,5 @@ inline constexpr size_t kEgressDepth = 4096;
 using IngressRing = SpscRingBuffer<WorkItem, kIngressDepth>;
 using PartitionRing = SpscRingBuffer<WorkItem,kPartitionDepth>;
 using OuchRing = SpscRingBuffer<ResponseItem,kEgressDepth>;
+using ItchRing = SpscRingBuffer<ItchEvent,kEgressDepth>;
 }
