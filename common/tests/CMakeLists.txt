@@ -7,6 +7,7 @@ add_executable(common_unit_tests
     test_codec.cpp
     test_rolling_buffer.cpp
     test_symbol.cpp
+    test_order_token.cpp
 )
 target_link_libraries(common_unit_tests PRIVATE hft_common GTest::gtest_main)
 gtest_discover_tests(common_unit_tests)
