@@ -11,6 +11,8 @@
 
 namespace exchange::publisher {
 
+namespace itch50 = hft::protocol::itch50;   // local alias for the publish() overloads
+
 class MarketDataPublisher {
 private:
     int socket_fd_;
