@@ -204,7 +204,7 @@ struct  OuchVenueClient : public hft::IVenueClient {
         msg.shares             = swap32(order.quantity);
         std::memcpy(msg.stock, order.symbol.data(), 8);
         msg.price              = swap32(static_cast<uint32_t>(order.price));
-        msg.time_in_force      = swap32(99999u);  // GTC (price crossing drives the sweep)
+        msg.time_in_force      = swap32((order.tif == hft::TimeInForce::Ioc) ? 0u : 99999u);
         msg.display            = 'Y';
         msg.capacity           = 'O';
         msg.intermarket_sweep  = 'N';
@@ -219,7 +219,7 @@ struct  OuchVenueClient : public hft::IVenueClient {
     }
 
     uint64_t add_order(char side, double price_d, uint8_t qty,
-                       const std::string& sym) {
+                       const std::string& sym, const hft::TimeInForce tif = hft::TimeInForce::Day) {
         const uint64_t ref = next_ref++;
         hft::ChildOrder msg{
             .child_id = swap64(ref),
@@ -227,7 +227,7 @@ struct  OuchVenueClient : public hft::IVenueClient {
             .side = (side == 'B' ? hft::Side::Buy : hft::Side::Sell),
             .price = to_ticks(price_d),
             .quantity = qty,
-            .tif = hft::TimeInForce::Day,
+            .tif = tif,
             .venue_id = venue_id
         };
 
@@ -236,7 +236,6 @@ struct  OuchVenueClient : public hft::IVenueClient {
         const std::string token = send_order(msg);
         orders[ref] = {
             {ref, side, to_ticks(price_d), qty}
-        
         };
         // if (!label.empty()) ids[label] = ref;
         return ref;
@@ -543,69 +542,59 @@ static void inject_momentum(InjectCtx& ctx) {
 // Contrast with momentum: identical surface pattern, but thin/one-off with no
 // follow-on flow — the correct action is to SELL, not buy.
 static void inject_mean_reversion(InjectCtx& ctx) {
-    // TODO(group3,group4): implement the mean-reversion signal.
-    // See the required sequence above and the event timeline in README
-    // §Signal Event Designs §3b (REV, t=100–150 ms).
-    // Key: the spike must be followed by liquidity refill, not by more aggression.
-
     const hft::Symbol sym = to_symbol(ctx.sym);
-    const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
-    
-    if (!st)
-        throw std::runtime_error("FeedHandler get_venue_state not implemented");
-    
-    if(ctx.client_a == nullptr) 
-        throw std::runtime_error("No Venue Specified to inject_mean_reversion");
-    
-    
-    std::vector<hft::DepthEntry> sell_orders;
-    for(int i = 0; ; i++) {
-        hft::DepthEntry entry = st->depth_at(sym, hft::Side::Sell, i);
-        if(entry.price == 0 && entry.qty == 0) break;
-        sell_orders.push_back(entry);
+    constexpr double  BID_TOP = 100.01;
+    constexpr double  ASK_TOP = 100.02;
+    constexpr double  TICK    = 0.01;
+    constexpr int     DEPTH   = 3; 
+    constexpr uint32_t QTY    = 3;
+
+    // (a)
+    seed_baseline(*ctx.client_a, ctx.sym, BID_TOP, ASK_TOP, TICK, DEPTH, QTY, ctx.venue_a);
+
+    for (int i = 0; i < 200; ++i) {
+        bool ready = false;
+        {
+            std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+            const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+            ready = st && st->depth_at(sym, hft::Side::Sell, 0).qty > 0;
+        }
+        if (ready) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    if(sell_orders.empty()) throw std::runtime_error("No sell orders to sweep!");
+    hft::Price    best_ask  = 0;
+    hft::Quantity sweep_qty = 0;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+        if (!st) {
+            std::cerr << "[mean_reversion] no venue state — is the exchange running?\n";
+            return;
+        }
+        for (int lvl = 0; lvl < DEPTH + 5; ++lvl) {
+            hft::DepthEntry e = st->depth_at(sym, hft::Side::Sell, lvl);
+            if (e.price == 0 && e.qty == 0) break;
+            if (lvl == 0) best_ask = e.price;
+            sweep_qty += e.qty;
+        }
+    }
+    if (best_ask == 0) {
+        std::cerr << "[mean_reversion] empty ask side";
+        return;
+    }
 
-    // (b)
-    run_noise(*ctx.client_a, ctx.sym, 100.005, 100, *ctx.rng);
-    
-    // lets just remove all sell orders and keep the last one
-    // even if it changes from 100.01 to 100.1, the ticks it goes up by is only 4.5
-
-    int64_t max_price = std::ranges::max(sell_orders, {}, &hft::DepthEntry::price).price;
-    double max_price_d = max_price / 10000.0;
-
-    auto quantities =
-        sell_orders
-        | std::views::filter([max_price](const hft::DepthEntry& o) {
-            return o.price < max_price;
-        })
-        | std::views::transform([](const hft::DepthEntry& o) {
-            return o.qty;
-        });
-
-    [[maybe_unused]]
-    uint32_t qty_to_sweep =
-        std::accumulate(
-            quantities.begin(),
-            quantities.end(),
-            uint32_t{0}
-        );
+    ctx.client_a->add_order('B', (best_ask + to_ticks(10 * TICK)) / 10000.0,
+                            sweep_qty > 0 ? sweep_qty : 30, ctx.sym,
+                            hft::TimeInForce::Ioc);
 
     // (c)
-    // ctx.client_a->aggressive('B', qty_to_sweep);
-
-    // (d)
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 
-    if(!ctx.decoy) {
-        // (e)
-        for (int i = 0; i < 9; ++i) {
-            double price = 100.01 + i * 0.01;
-            if(price >= max_price_d) break;
-            ctx.client_a->add_order('S', price, 5, ctx.sym);
-        }
+    if (!ctx.decoy) {
+        // (d)
+        for (int i = 0; i < DEPTH; ++i)
+            ctx.client_a->add_order('S', ASK_TOP + i * TICK, QTY * 3, ctx.sym);
     }
 }
 // ---------------------------------------------------------------------------
