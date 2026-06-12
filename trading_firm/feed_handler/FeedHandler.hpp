@@ -1,59 +1,87 @@
 #pragma once
 
+#include "hft/fixed_vector.hpp"
 #include "hft/interfaces/feed_handler.hpp"
 #include "hft/interfaces/market_data_sink.hpp"
-#include "hft/fixed_vector.hpp"
-#include "hft/endian.hpp"
-#include "hft/types.hpp"
-#include "hft/itch_50.hpp"
+#include "hft/order_book.hpp"
+#include "hft/protocol/itch_codec.hpp"
+#include "hft/protocol/sequence.hpp"
+#include "hft/symbol.hpp"
+#include <unordered_map>
+
 #include <memory>
 
 namespace trading::feed {
 
-struct Order {
-    uint64_t id;
-    hft::Price price;
-    hft::Quantity qty;
-};
+namespace itch = hft::protocol::itch50;
+using hft::BookUpdate, hft::IVenueState, hft::Price, hft::Quantity, hft::Symbol, hft::Side, hft::SymbolId,
+    hft::ExecutionFill, hft::VenueId, hft::OrderId, hft::DepthEntry;
+using OrderBook = hft::OrderBook<>;
 
-class PriceLevel {
-public:
-    hft::Price price;
-    hft::FixedVector<Order, 128> orders;
-    uint32_t total_qty{0};
+class VenueSlot : public hft::IVenueState
+{
+  public:
+    VenueSlot() = default;
+    VenueSlot(hft::SymbolTable &symtab, VenueId id)
+        : id_(id), symtab_(&symtab), stale_(false)
+    {
+    }
+    ~VenueSlot() override
+    {
+    }
 
-    PriceLevel() : price{0} {}
-    explicit PriceLevel(hft::Price p) : price(p) {}
-};
+    virtual VenueId venue_id() const noexcept override;
+    virtual bool is_stale() const noexcept; // true while seq gap unrecovered (K=3 rule) or last update too ol overrided
 
-class LimitOrderBook {
+    virtual SymbolId lookup_symbol(const Symbol &) const noexcept override;
+
+    virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const override;
+
+    virtual DepthEntry depth_at(const Symbol &, Side, int level) const override; // ! custom impl coz implementation is book-specific
+
+    virtual bool add_order(const Symbol &, Side, OrderId, Price, Quantity) override;
+
+    virtual ExecutionFill execute_order(OrderId, Quantity) override;
+
+    virtual bool cancel_order(OrderId) override;
+
+    virtual void set_stale(bool) override;
+
+    // ! public helpers :crying:
+    hft::protocol::SeqStatus observe_seq(uint64_t seq) noexcept;
+    Symbol symbol_for_order(OrderId id) const noexcept;
+    
 private:
-    hft::FixedVector<PriceLevel, 512> bids;
-    hft::FixedVector<PriceLevel, 512> asks;
-    hft::Symbol symbol_;
-
-public:
-    LimitOrderBook() : symbol_{} {}
-    explicit LimitOrderBook(hft::Symbol sym) : symbol_(sym) {}
-
-    void add_order(hft::Side side, hft::OrderId order_id, hft::Price price, hft::Quantity qty);
-    void execute_order(uint64_t order_id, hft::Quantity qty);
-    hft::BookUpdate get_bbo() const; //! BboUpdate → BookUpdate
+    
+    // data
+    VenueId id_;
+    hft::SymbolTable *symtab_{nullptr}; // not owning
+    hft::FixedVector<OrderBook, hft::MAX_SYMBOLS> books_{};
+    std::unordered_map<OrderId, SymbolId> orders_syms_{}; // ! optimize?
+    bool stale_{};
+    uint8_t good_after_gap_{0};
+    hft::protocol::SequenceTracker seq_{};
 };
 
-class FeedHandler : public hft::IFeedHandler {
+class FeedHandler final : public hft::IFeedHandler {
+public:
+  explicit FeedHandler(hft::IMarketDataSink &sink);
+  ~FeedHandler() override;
+
+  FeedHandler(const FeedHandler &) = delete;
+  FeedHandler &operator=(const FeedHandler &) = delete;
+
+  void handle_packet(const char *data, size_t len,
+                     hft::VenueId venue_id = 0) override;
+  const hft::IVenueState *get_venue_state(hft::VenueId) const override;
+  const hft::IVenueState *ensure_venue(hft::VenueId id) { return get_or_create_slot(id); }
+
 private:
-    std::unique_ptr<hft::FixedVector<LimitOrderBook, 16>> books_;
-    hft::IMarketDataSink& sink_;
-    mutable hft::BookUpdate empty_bbo_{}; //! BboUpdate → BookUpdate
+  VenueSlot *get_or_create_slot(VenueId);
 
-public:
-    FeedHandler(hft::IMarketDataSink& sink);
-    virtual ~FeedHandler() = default;
-
-    void handle_packet(const char* data, size_t len, hft::VenueId venue_id) override; //! added VenueId per IFeedHandler
-    const hft::IVenueState* get_venue_state(hft::VenueId) const override;             //! replaces get_bbo — matches IFeedHandler
-    const hft::BookUpdate& get_bbo(const hft::Symbol& symbol) const;                  //! internal helper, not virtual
+  hft::IMarketDataSink &sink_;
+  hft::SymbolTable syms_{};
+  hft::FixedVector<VenueSlot, hft::MAX_VENUES> states_{};
 };
 
-}  // namespace trading::feed
+} // namespace trading::feed

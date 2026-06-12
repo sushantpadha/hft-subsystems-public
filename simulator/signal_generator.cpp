@@ -410,8 +410,8 @@ static void inject_imbalance(InjectCtx& ctx) {
         bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
         ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
     }
-    const hft::Price best_bid = st->bbo(sym).bid_price;
-    const hft::Price best_ask = st->bbo(sym).ask_price;
+    const hft::Price best_bid = st->depth_at(sym, hft::Side::Buy,  0).price;
+    const hft::Price best_ask = st->depth_at(sym, hft::Side::Sell, 0).price;
     hft::Quantity x = (bid_vol == 0) ? 1 : bid_vol;
     while (3 * x <= 7 * ask_vol) x *= 2;
     const hft::Quantity extra = (x > bid_vol) ? (x - bid_vol) : 0;

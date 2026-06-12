@@ -14,6 +14,8 @@
 #include "hft/external/btree/map.h"
 #pragma GCC diagnostic pop
 
+namespace trading::feed { class VenueSlot; }
+
 namespace hft {
 
 template <std::size_t N = 1024> // size of pool
@@ -194,6 +196,8 @@ private:
         }
         return res;
     }
+
+    friend class trading::feed::VenueSlot;
 };
 
 }

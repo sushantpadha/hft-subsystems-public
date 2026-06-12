@@ -18,7 +18,7 @@ TEST(FeedHandlerTest, BasicBbo) {
         void on_book_update(const hft::BookUpdate& update) override { last_bbo = update; }
     } sink;
 
-    FeedHandler handler(sink);
+    auto handler = std::make_unique<FeedHandler>(sink);
 
     using namespace hft::protocol::itch50;
 
@@ -35,7 +35,7 @@ TEST(FeedHandlerTest, BasicBbo) {
     std::array<std::byte, 512> datagram{};
     const size_t n = frame('A', body, /*seq=*/1, datagram);
 
-    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
+    handler->handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
 
     EXPECT_EQ(sink.last_bbo.bid_price, 15000);   //! Price is int64_t directly
     EXPECT_EQ(sink.last_bbo.bid_size,  100u);    //! Quantity is uint32_t directly
@@ -113,7 +113,7 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         void on_book_update(const hft::BookUpdate& update) override { last_bbo = update; }
     } sink;
 
-    FeedHandler handler(sink);
+    auto handler = std::make_unique<FeedHandler>(sink);
     using namespace hft::protocol::itch50;
 
     // AddOrder: bid, ref=1, qty=100  (MoldUDP-lite framed, seq=1)
@@ -129,7 +129,7 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         encode_order(msg, body);
         std::array<std::byte, 512> pkt{};
         const size_t n = frame('A', body, /*seq=*/1, pkt);
-        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
+        handler->handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
     }
 
     // OrderExecuted: ref=1, qty=40  (MoldUDP-lite framed, seq=2 — contiguous)
@@ -142,7 +142,7 @@ TEST(FeedHandlerTest, ExecuteReducesBboSize) {
         encode_order(msg, body);
         std::array<std::byte, 512> pkt{};
         const size_t n = frame('E', body, /*seq=*/2, pkt);
-        handler.handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
+        handler->handle_packet(reinterpret_cast<const char*>(pkt.data()), n, hft::VenueId{1});
     }
 
     EXPECT_EQ(sink.last_bbo.bid_size, 60u); //! Quantity is uint32_t directly
