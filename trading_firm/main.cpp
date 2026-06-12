@@ -128,6 +128,9 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent cancel: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " shares=" << swap32(msg.shares) << "\n";
         return {hft::SendStatus::Sent};
     }
 
@@ -172,6 +175,12 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent order: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " side=" << msg.buy_sell_indicator
+                  << " qty=" << swap32(msg.shares)
+                  << " price=" << swap32(msg.price) / 10000.0
+                  << "\n";
         return {hft::SendStatus::Sent};
     }
 
@@ -264,7 +273,7 @@ int main(int argc, char** argv) {
     TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
     std::string venue_name{"TCP"};
     hft::FixedVector<hft::VenueDetails, 8> venue_details;
-    venue_details.push_back({hft::VenueId{0}, venue_name.c_str(), exchange_ip.c_str(), static_cast<uint16_t>(exchange_port), &venue});
+    venue_details.push_back({hft::VenueId{1}, venue_name.c_str(), exchange_ip.c_str(), static_cast<uint16_t>(exchange_port), &venue});
 
     trading::sor::SmartOrderRouter sor{venue_details};
     trading::strategy::StrategyEngine        strategy{sor};
@@ -284,7 +293,7 @@ int main(int argc, char** argv) {
     auto feed = std::make_unique<trading::feed::FeedHandler>(tap);
 
     // pre-create venue slot so SE can look up symbols before first packet
-    const hft::IVenueState* vs = feed->ensure_venue(hft::VenueId{0});
+    const hft::IVenueState* vs = feed->ensure_venue(hft::VenueId{1});
     const hft::IVenueState* venue_arr[] = {vs};
     strategy.init_from(std::span<const hft::IVenueState*>{venue_arr, 1});
 
