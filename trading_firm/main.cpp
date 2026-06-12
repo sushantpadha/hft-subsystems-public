@@ -40,6 +40,7 @@
 
 #include "execution_report_router/ExecutionReportRouter.hpp"
 #include "feed_handler/FeedHandler.hpp"
+#include "risk_gateway/RiskFeedTap.hpp"
 #include "risk_gateway/RiskGateway.hpp"
 #include "sor/SmartOrderRouter.hpp"
 #include "strategy/StrategyEngine.hpp"
@@ -278,7 +279,9 @@ int main(int argc, char** argv) {
     strategy.add_exec_listener(&momentum);
     strategy.add_exec_listener(&mean_rev);
     exec_report_router.add_listener(strategy);
-    auto feed = std::make_unique<trading::feed::FeedHandler>(strategy);
+
+    trading::risk::RiskFeedTap tap{strategy, risk};
+    auto feed = std::make_unique<trading::feed::FeedHandler>(tap);
 
     // pre-create venue slot so SE can look up symbols before first packet
     const hft::IVenueState* vs = feed->ensure_venue(hft::VenueId{0});
