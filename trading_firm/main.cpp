@@ -39,6 +39,7 @@
 #include "hft/protocol/ouch_codec.hpp"
 
 #include "execution_report_router/ExecutionReportRouter.hpp"
+#include "feed_handler/FeedEventLoop.hpp"
 #include "feed_handler/FeedHandler.hpp"
 #include "risk_gateway/RiskFeedTap.hpp"
 #include "risk_gateway/RiskGateway.hpp"
@@ -53,7 +54,12 @@ using namespace hft::common;
 using namespace hft::protocol::ouch42;
 
 static volatile std::sig_atomic_t g_stop = 0;
-static void on_signal(int) { g_stop = 1; }
+// Set when the FeedEventLoop is running so SIGINT/SIGTERM can break epoll_wait.
+static trading::feed::FeedEventLoop* g_loop = nullptr;
+static void on_signal(int) {
+    g_stop = 1;
+    if (g_loop) g_loop->stop();
+}
 
 // ---------------------------------------------------------------------------
 // Node-plumbing only — not graded, AI-allowed.
@@ -288,22 +294,23 @@ int main(int argc, char** argv) {
     const hft::IVenueState* venue_arr[] = {vs};
     strategy.init_from(std::span<const hft::IVenueState*>{venue_arr, 1});
 
-    // --- UDP receive loop ---
+    // --- epoll-driven UDP receive loop (FeedEventLoop) ---
     hft::net::UdpReceiver receiver{static_cast<uint16_t>(signal_port)};
     if (!receiver.is_valid()) {
         std::cerr << "[trading_firm_node] Failed to bind UDP :" << signal_port << "\n";
         return 1;
     }
-    receiver.set_timeout_ms(100);  // check g_stop every 100 ms
+
+    trading::feed::FeedEventLoop::Venue venues[] = {
+        {&receiver, feed.get(), hft::VenueId{0}},
+    };
+    trading::feed::FeedEventLoop loop{
+        std::span<trading::feed::FeedEventLoop::Venue>{venues}};
+    g_loop = &loop;  // let the signal handler stop the loop
 
     std::cout << "[trading_firm_node] Running (Ctrl-C to stop)...\n";
-
-    std::array<std::byte, 1500> buf{};
-    while (!g_stop) {
-        auto result = receiver.recv(buf);
-        if (!result.ok()) continue;  // timeout or transient error — loop again
-        feed->handle_packet(reinterpret_cast<const char*>(buf.data()), result.value(), hft::VenueId{1}); //! VenueId required by IFeedHandler signature
-    }
+    loop.run();  // blocks on epoll_wait until stop()
+    g_loop = nullptr;
 
     std::cout << "[trading_firm_node] Stopped.\n";
     return 0;
