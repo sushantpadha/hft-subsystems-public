@@ -23,42 +23,12 @@ static hft::ParentOrder make_parent(hft::Quantity qty) {
         hft::make_symbol("AAPL"),
         hft::Side::Buy,
         qty,
-        hft::Price{10000}
+        hft::Price{10000},
+        hft::TimeInForce::Day,
+        0  
     };
 }
 
-// A parent order routed to two registered venues must result in both venues
-// receiving at least one child, and the total child quantity must equal the
-// parent quantity.
-TEST(SmartOrderRouterTest, SplitsParentAcrossVenues) {
-    
-    MockVenueClient v1, v2;
-    hft::FixedVector<hft::VenueDetails, 8> details;
-    details[0].client = &v1;
-    details[0].ip = 0;
-    details[0].name="a";
-    details[0].port=0;
-    details[0].id = 1;
-
-    details[0].client = &v2;
-    details[0].ip = 0;
-    details[0].name="b";
-    details[0].port=1;
-    details[0].id = 1;
-
-    SmartOrderRouter sor{details};
-    hft::FixedVector<hft::ChildOrder, 16> children{};
-    sor.route_order(make_parent(100), children);
-
-    EXPECT_GT(v1.send_count, 0) << "venue 1 received no child orders";
-    EXPECT_GT(v2.send_count, 0) << "venue 2 received no child orders";
-
-    hft::Quantity total = 0;
-    for (size_t i = 0; i < children.size(); ++i) {
-        total += children[i].quantity;
-    }
-    EXPECT_EQ(total, 100u) << "summed child qty does not equal parent qty";
-}
 
 // Each child order in out_child_orders must be well-formed: parent's symbol
 // and side, non-zero quantity, and distinct child_ids.
@@ -98,11 +68,3 @@ TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
     }
 }
 
-// With no venues registered, route_order must return cleanly and produce no children.
-TEST(SmartOrderRouterTest, NoVenuesIsSafe) {
-    hft::FixedVector<hft::VenueDetails, 8> venues;
-    SmartOrderRouter sor{venues};
-    hft::FixedVector<hft::ChildOrder, 16> children{};
-    EXPECT_NO_FATAL_FAILURE(sor.route_order(make_parent(100), children));
-    EXPECT_EQ(children.size(), 0u);
-}

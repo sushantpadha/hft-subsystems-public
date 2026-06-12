@@ -1,5 +1,6 @@
 #include "SmartOrderRouter.hpp"
 #include "hft/endian.hpp"
+#include<mutex>
 namespace trading::sor {
 
 void SmartOrderRouter::route_order(
@@ -28,6 +29,8 @@ void SmartOrderRouter::route_order(
     char token_buf[24];
     std::snprintf(token_buf, sizeof(token_buf), "%014llu",
     static_cast<unsigned long long>(child_order.child_id));
+   
+    std::scoped_lock lock{lock_reference};
     reference_to_price[std::string(token_buf)] = child_order.price;
 
 }
@@ -61,13 +64,13 @@ void SmartOrderRouter::add_venue_details(hft::FixedVector<hft::VenueDetails, 8> 
 }
 
 void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage& msg){
-     total_orders_.fetch_add(msg.shares,std::memory_order_relaxed);
-     total_orders_.fetch_add(msg.shares,std::memory_order_relaxed);
+     total_orders_.fetch_add(hft::common::swap32(msg.shares),std::memory_order_relaxed);
 }
    void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
 {
      total_fills_.fetch_add(hft::common::swap32(msg.executed_shares), std::memory_order_relaxed);
-     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token)];
+     std::scoped_lock lock(lock_reference);
+     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token, 14)];
      total_slip_.fetch_add((int)actual_price-(int)hft::common::swap32(msg.executed_price));
 
 }
