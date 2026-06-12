@@ -21,17 +21,15 @@
 #include "matching/MatchingEngine.hpp"
 #include "gateway/OrderEntryGateway.hpp"
 #include "publisher/MarketDataPublisher.hpp"
+#include "sequencer/Sequencer.hpp"   // node-side sequencer/worker scaffolding (not wired yet)
 #include "hft/endian.hpp"
 
 namespace ouch42 = hft::protocol::ouch42;
 namespace itch50 = hft::protocol::itch50;
 
-// ---------------------------------------------------------------------------
-// Node-plumbing only — not graded, AI-allowed.
-//
 // After every process_order call, forwards the execution result to the
 // MarketDataPublisher so the ITCH feed reflects the match.
-// ---------------------------------------------------------------------------
+
 struct PublishingEngine : public hft::IMatchingEngine {
     exchange::matching::MatchingEngine real;
     exchange::publisher::MarketDataPublisher& pub;
@@ -40,9 +38,11 @@ struct PublishingEngine : public hft::IMatchingEngine {
 
     void process_order(
         const ouch42::EnterOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) override {
-        real.process_order(order, out_result);
+        real.process_order(order, conn_id, seq, out_result);
 
         if (out_result.accepted) {
             const Accept& acc = *out_result.accepted;
@@ -89,9 +89,11 @@ struct PublishingEngine : public hft::IMatchingEngine {
 
     void process_cancel_order(
         const ouch42::CancelOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) override {
-        real.process_cancel_order(order, out_result);
+        real.process_cancel_order(order, conn_id, seq, out_result);
 
         if (out_result.cancelled) {
             const Cancel& can = *out_result.cancelled;
@@ -110,8 +112,8 @@ struct PublishingEngine : public hft::IMatchingEngine {
 
 int main(int argc, char** argv) {
     std::string md_ip    = "127.0.0.1";
-    int         md_port  = 12346;
-    int         ouch_port = 9001;
+    int md_port  = 12346;
+    int ouch_port = 9001;
 
     std::string file;
     for (int i = 1; i < argc; ++i) {
@@ -146,4 +148,27 @@ int main(int argc, char** argv) {
 
     gateway.run();
     return 0;
+
+    // the OrderEntryGateway must push hft::WorkItem into
+    // per connection ingress rings , and
+    // an OrderExitGateway must drain the OUCH rings to sockets via a ConnRegistry.
+    // Once those exist, replace `gateway.run()` above with:
+    //
+    //   using namespace exchange::sequencer;
+    //   auto engines = build_engines(symbols);                 // K independent engines
+    //   static std::array<hft::IngressRing,64> ingress;
+    //   std::array<hft::PartitionRing,K>      partition;
+    //   std::array<hft::OuchRing,K>      ouch;
+    //   std::atomic<bool> running{true};
+    //
+    //   std::thread seq_t(sequencer_loop, ingress.data(), n_conn,
+    //                     std::ref(partition), std::ref(running));
+    //   std::vector<std::thread> workers;
+    //   for (std::size_t p = 0; p < K; ++p)
+    //       workers.emplace_back(worker_loop, std::ref(*engines[p]),
+    //                            std::ref(partition[p]), std::ref(ouch[p]), std::ref(running));
+    //   // OrderEntryGateway: accept loop → conn_loop(id, sock, ingress[id], reg)
+    //   // OrderExitGateway:  drain ouch[*] → ConnRegistry.get(conn_id) → write
+    //   // MarketDataPublisher: one ITCH event per trade (Maker leg)    
+    //   //   join workers / seq_t on shutdown (running=false).
 }

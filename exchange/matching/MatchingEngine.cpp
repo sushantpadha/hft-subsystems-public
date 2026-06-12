@@ -55,11 +55,16 @@ bool MatchingEngine::do_enter(hft::Side S,
                 hft::Price P, 
                 hft::Quantity Q, 
                 const char* token, 
+                size_t book_idx,
+                hft::ConnId conn_id,
+                hft::SeqNo seq,
                 hft::OrderBook<N>& book, 
                 MatchResult& out_result){
     
     auto qty_left = Q;
     auto limit_price = P;
+
+    uint64_t fill_idx = 0;
 
     if(S == hft::Side::Sell){
         while(qty_left > 0){
@@ -68,22 +73,52 @@ bool MatchingEngine::do_enter(hft::Side S,
             if(b.bid_size == 0 || limit_price > b.bid_price) break;
 
             hft::OrderId curr = book.front_order_id(hft::Side::Buy);
-            hft::ExecutionFill fill = book.execute_order(curr,qty_left);
 
-            Fill exec{};
-            exec.order_reference_number = ref;
-            exec.shares = fill.qty;
-            exec.price = fill.price;
-            exec.match_id = next_match_id_++;
-            exec.role = hft::LiquidityRole::Taker;
-            std::memcpy(exec.user_order_token.data(),token,14);
+            hft::ConnId rconn = 0;
+            hft::OrderToken rtok{};
+
+            if(auto it = id_to_owner_.find(curr); it != id_to_owner_.end()){
+                rconn = it->second.conn;
+                rtok = it->second.token;
+            }
+
+            hft::ExecutionFill fill = book.execute_order(curr,qty_left);
+            uint64_t mid = (seq << 20) | fill_idx++;
+
+            Fill Taker{};
+            Taker.order_reference_number = ref;
+            Taker.shares = fill.qty;
+            Taker.price = fill.price;
+            Taker.conn_id = conn_id;
+            Taker.match_id = mid;
+            Taker.role = hft::LiquidityRole::Taker;
+            std::memcpy(Taker.user_order_token.data(),token,14);
             
-            out_result.executions.push_back(exec);
+            out_result.executions.push_back(Taker);
+
+            Fill Maker{};
+            Maker.order_reference_number = curr;
+            Maker.shares = fill.qty;
+            Maker.price = fill.price;
+            Maker.match_id = mid;
+            Maker.role = hft::LiquidityRole::Maker;
+            Maker.conn_id = rconn;
+            Maker.user_order_token = rtok;
+
+            out_result.executions.push_back(Maker);
             qty_left -= fill.qty;
+
+            if(book.front_order_id(hft::Side::Buy) != curr){
+                token_to_id_.erase(std::string(rtok.data(),14));
+                id_to_owner_.erase(curr);
+            }
         }
 
         if(qty_left > 0){
             book.add_order(S,ref,limit_price,qty_left);
+            token_to_id_[std::string(token,14)] = {ref, book_idx, S};
+            hft::OrderToken tok{}; std::memcpy(tok.data(),token,14);
+            id_to_owner_[ref] = {conn_id, tok};
         }
 
         Accept a{};
@@ -102,23 +137,52 @@ bool MatchingEngine::do_enter(hft::Side S,
         if(b.ask_size == 0 || limit_price < b.ask_price) break;
 
         hft::OrderId curr = book.front_order_id(hft::Side::Sell);
-        hft::ExecutionFill fill = book.execute_order(curr, qty_left);
 
-        Fill exec{};
-        exec.order_reference_number = ref;
-        exec.shares = fill.qty;
-        exec.price = fill.price;
-        exec.match_id = next_match_id_++;
-        exec.role = hft::LiquidityRole::Taker;
-        std::memcpy(exec.user_order_token.data(),token,14); 
+        hft::ConnId rconn = 0;
+        hft::OrderToken rtok{};
 
-        out_result.executions.push_back(exec);
+        if(auto it = id_to_owner_.find(curr); it != id_to_owner_.end()){
+            rconn = it->second.conn;
+            rtok = it->second.token;
+        }
 
+        hft::ExecutionFill fill = book.execute_order(curr,qty_left);
+        uint64_t mid = (seq << 20) | fill_idx++;
+
+        Fill Taker{};
+        Taker.order_reference_number = ref;
+        Taker.shares = fill.qty;
+        Taker.price = fill.price;
+        Taker.conn_id = conn_id;
+        Taker.match_id = mid;
+        Taker.role = hft::LiquidityRole::Taker;
+        std::memcpy(Taker.user_order_token.data(),token,14);
+        
+        out_result.executions.push_back(Taker);
+
+        Fill Maker{};
+        Maker.order_reference_number = curr;
+        Maker.shares = fill.qty;
+        Maker.price = fill.price;
+        Maker.match_id = mid;
+        Maker.role = hft::LiquidityRole::Maker;
+        Maker.conn_id = rconn;
+        Maker.user_order_token = rtok;
+
+        out_result.executions.push_back(Maker);
         qty_left -= fill.qty;
+
+        if(book.front_order_id(hft::Side::Sell) != curr){
+            token_to_id_.erase(std::string(rtok.data(),14));
+            id_to_owner_.erase(curr);
+        }
     }
 
     if(qty_left > 0){
         book.add_order(S,ref,limit_price,qty_left);
+        token_to_id_[std::string(token,14)] = {ref, book_idx, S};
+        hft::OrderToken tok{}; std::memcpy(tok.data(),token,14);
+        id_to_owner_[ref] = {conn_id, tok};
     }
 
     Accept a{};
@@ -133,6 +197,8 @@ bool MatchingEngine::do_enter(hft::Side S,
 
 void MatchingEngine::process_order(
     const hft::protocol::ouch42::EnterOrderMessage& order,
+    hft::ConnId conn_id,
+    hft::SeqNo seq,
     MatchResult& out_result
 ) {
     // TODO(group2): Implement the price-time-priority matching engine.
@@ -184,60 +250,51 @@ void MatchingEngine::process_order(
         return;
 
     }
-    auto ref = next_order_ref_++;
+    auto ref = static_cast<hft::OrderId>(seq);
     auto side = to_side(order.buy_sell_indicator);
 
 
-    bool rested;
-    {
-        std::lock_guard<std::mutex> lk(book_locks_[idx].m);
-        rested = do_enter(side,
-                ref,
-                to_price(order.price),
-                hft::common::swap32(order.shares),
-                order.user_order_token,
-                books_[idx],
-                out_result);
-    }
+    do_enter(side,
+            ref,
+            p,
+            hft::common::swap32(order.shares),
+            order.user_order_token,
+            idx,
+            conn_id,
+            seq,
+            books_[idx],
+            out_result);
 
-    if(rested){
-        std::lock_guard<std::mutex> lk(token_mtx_);
-        token_to_id_[std::string(order.user_order_token,14)] = {ref,idx,side};
-    }
 }
 
-void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, MatchResult& out_result){
+void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, 
+                                         hft::ConnId conn_id,
+                                         hft::SeqNo seq, 
+                                         MatchResult& out_result){
+
+    (void) conn_id;
+    (void) seq;
     out_result.clear();
     std::string key(order.user_order_token,14);
 
-    OrderRef r;
-    {
-        std::lock_guard<std::mutex> lk(token_mtx_);
-        auto it = token_to_id_.find(key);
-        if(it == token_to_id_.end()) {
-            Reject r{};
-            std::memcpy(r.user_order_token.data(),order.user_order_token,14);
-            r.reason = hft::RejectReason::UnknownOrder;
-            r.timestamp = hft::now();
-            out_result.rejected = r;
-            return;
+    auto it = token_to_id_.find(key);
 
-        }
-        r = it->second;
+    if(it == token_to_id_.end()) {
+        Reject r{};
+        std::memcpy(r.user_order_token.data(),order.user_order_token,14);
+        r.reason = hft::RejectReason::UnknownOrder;
+        r.timestamp = hft::now();
+        out_result.rejected = r;
+        return;
+
     }
 
-    bool ok;
-    {
-        std::lock_guard<std::mutex> lk(book_locks_[r.book_idx].m);
-        ok = books_[r.book_idx].cancel_order(r.id);
-    }
+    OrderRef r = it->second;
 
-    if(!ok) return;
+    if(!books_[r.book_idx].cancel_order(r.id)) return;
 
-    {
-        std::lock_guard<std::mutex> lk(token_mtx_);
-        token_to_id_.erase(key);
-    }
+    token_to_id_.erase(it);
+    id_to_owner_.erase(r.id);
 
     Cancel c{};
     std::memcpy(c.user_order_token.data(),order.user_order_token,14);

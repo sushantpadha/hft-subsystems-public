@@ -2,6 +2,7 @@
 #include "../../exchange/matching/MatchingEngine.hpp"
 #include "hft/ouch_42.hpp"
 #include "hft/endian.hpp"
+#include "hft/types.hpp"
 #include <cstring>
 #include <cstdio>
 #include <atomic>
@@ -13,157 +14,163 @@ using namespace exchange::matching;
 using namespace hft::protocol::ouch42;
 using hft::common::swap32;
 
-// Incoming OUCH orders are still big-endian on the wire — build them with swap32.
-// MatchResult OUTPUT (Accept/Fill) is now host-order semantic structs — assert directly.
+// Incoming OUCH orders are big-endian on the wire — build with swap32.
+// MatchResult OUTPUT (Accept/Fill) is host-order semantic structs — assert directly.
+// process_order/process_cancel_order now take (msg, ConnId, SeqNo, MatchResult&).
+// order_reference_number == seq, so seq must be >= 1. Every match emits TWO fills:
+// a Taker leg (aggressor) and a Maker leg (resting owner).
 static EnterOrderMessage make_order(char side, uint32_t shares, uint32_t price,
                                     const char* stock8 = "AAPL    ") {
-    static std::atomic<int> seq{0};               // atomic: make_order is called from many threads
+    static std::atomic<int> tok{0};
     EnterOrderMessage o{};
     o.message_type = 'O';
     o.buy_sell_indicator = side;
     o.shares = swap32(shares);
     o.price  = swap32(price);
     std::memcpy(o.stock, stock8, 8);
-    std::snprintf(o.user_order_token, 14, "TOK%010d", seq.fetch_add(1));
+    std::snprintf(o.user_order_token, 14, "TOK%010d", tok.fetch_add(1));
     return o;
 }
 
-// Any accepted order must produce an Accept carrying a non-zero exchange order id
-// and echoing the original order quantity.
 TEST(MatchingEngineTest, PopulatesOrderAccepted) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
 
-    engine.process_order(make_order('B', 10, 10000), result);
+    engine.process_order(make_order('B', 10, 10000), /*conn*/1, /*seq*/1, result);
 
     ASSERT_TRUE(result.accepted.has_value());
     EXPECT_NE(result.accepted->order_reference_number, 0u);
     EXPECT_EQ(result.accepted->order_quantity, 10u);
 }
 
-// A single limit order into an empty book must not produce any fills.
 TEST(MatchingEngineTest, RestingOrderDoesNotExecute) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
 
-    engine.process_order(make_order('B', 10, 10000), result);
+    engine.process_order(make_order('B', 10, 10000), 1, 1, result);
 
     EXPECT_TRUE(result.executions.empty());
 }
 
-// A buy at >= the resting ask price must produce one Fill with the correct
-// shares and price (host-order, no swap).
+// A buy crossing a resting ask produces ONE trade = TWO fills (taker + maker).
 TEST(MatchingEngineTest, CrossesAndExecutes) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
-    engine.process_order(make_order('S', 10, 10000), result);
+    engine.process_order(make_order('S', 10, 10000), 1, 1, result);
     EXPECT_TRUE(result.executions.empty());  // resting ask — no fill yet
 
-    engine.process_order(make_order('B', 10, 10000), result);
+    engine.process_order(make_order('B', 10, 10000), 2, 2, result);
 
-    ASSERT_EQ(result.executions.size(), 1u);
+    ASSERT_EQ(result.executions.size(), 2u);            // taker + maker
+    EXPECT_EQ(result.executions[0].role, hft::LiquidityRole::Taker);
+    EXPECT_EQ(result.executions[1].role, hft::LiquidityRole::Maker);
     EXPECT_EQ(result.executions[0].shares, 10u);
     EXPECT_EQ(result.executions[0].price, 10000);
+    EXPECT_EQ(result.executions[0].match_id, result.executions[1].match_id);  // same trade
 }
 
-// A marketable buy crossing two ask levels fills the cheaper one first.
+// Marketable buy crossing two ask levels fills the cheaper first.
 TEST(MatchingEngineTest, PriceTimePriority) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
-    engine.process_order(make_order('S', 5, 9900),  result);  // P1 — cheaper
-    engine.process_order(make_order('S', 5, 10100), result);  // P2 — pricier
+    engine.process_order(make_order('S', 5, 9900),  1, 1, result);  // P1 — cheaper
+    engine.process_order(make_order('S', 5, 10100), 1, 2, result);  // P2 — pricier
 
-    engine.process_order(make_order('B', 10, 10200), result);
+    engine.process_order(make_order('B', 10, 10200), 2, 3, result);
 
-    ASSERT_FALSE(result.executions.empty());
-    EXPECT_EQ(result.executions[0].price, 9900);  // P1 fills first
+    ASSERT_EQ(result.executions.size(), 4u);            // 2 trades × (taker+maker)
+    EXPECT_EQ(result.executions[0].price, 9900);        // cheaper level fills first
 }
 
-// A buy of 10 against a resting ask of 4 fills 4; the remaining 6 rest on the bid,
-// proven by a subsequent crossing sell of 6.
+// Buy of 10 vs resting ask of 4 fills 4; remaining 6 rests, proven by a later sell of 6.
 TEST(MatchingEngineTest, PartialFillLeavesRemainder) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
-    engine.process_order(make_order('S', 4, 10000), result);
+    engine.process_order(make_order('S', 4, 10000), 1, 1, result);
 
-    engine.process_order(make_order('B', 10, 10000), result);
-    ASSERT_EQ(result.executions.size(), 1u);
+    engine.process_order(make_order('B', 10, 10000), 2, 2, result);
+    ASSERT_EQ(result.executions.size(), 2u);            // taker + maker
     EXPECT_EQ(result.executions[0].shares, 4u);
 
-    // 6 should be resting on the bid now
-    engine.process_order(make_order('S', 6, 10000), result);
-    ASSERT_EQ(result.executions.size(), 1u);
+    engine.process_order(make_order('S', 6, 10000), 3, 3, result);
+    ASSERT_EQ(result.executions.size(), 2u);
     EXPECT_EQ(result.executions[0].shares, 6u);
 }
 
-// Orders for different instruments must NOT cross each other.
 TEST(MatchingEngineTest, DifferentSymbolsDoNotCross) {
     MatchingEngine engine{{"AAPL", "MSFT", "NVDA"}};
     MatchResult result;
 
-    engine.process_order(make_order('S', 10, 10000, "AAPL    "), result);  // AAPL ask
+    engine.process_order(make_order('S', 10, 10000, "AAPL    "), 1, 1, result);  // AAPL ask
     EXPECT_TRUE(result.executions.empty());
 
-    engine.process_order(make_order('B', 10, 10000, "MSFT    "), result);  // MSFT buy
-    EXPECT_TRUE(result.executions.empty());                                // must NOT hit AAPL
+    engine.process_order(make_order('B', 10, 10000, "MSFT    "), 2, 2, result);  // MSFT buy
+    EXPECT_TRUE(result.executions.empty());                                      // must NOT hit AAPL
 
-    engine.process_order(make_order('S', 10, 10000, "MSFT    "), result);  // MSFT sell
-    ASSERT_EQ(result.executions.size(), 1u);
+    engine.process_order(make_order('S', 10, 10000, "MSFT    "), 3, 3, result);  // MSFT sell
+    ASSERT_EQ(result.executions.size(), 2u);            // crosses the MSFT buy → taker + maker
     EXPECT_EQ(result.executions[0].shares, 10u);
 }
 
-// Cancel must remove a resting order: after cancelling a resting bid, a crossing
-// sell finds nothing to trade against. Exercises the token map + split-lock path.
+// The maker leg is routed to the RESTING owner's connection, not the aggressor's.
+TEST(MatchingEngineTest, MakerLegRoutedToRestingOwner) {
+    MatchingEngine engine{{"AAPL"}};
+    MatchResult result;
+
+    engine.process_order(make_order('S', 10, 10000), /*conn*/7, 1, result);  // rests, owner = conn 7
+    engine.process_order(make_order('B', 10, 10000), /*conn*/9, 2, result);  // aggressor = conn 9
+
+    ASSERT_EQ(result.executions.size(), 2u);
+    const Fill& taker = result.executions[0].role == hft::LiquidityRole::Taker
+                            ? result.executions[0] : result.executions[1];
+    const Fill& maker = result.executions[0].role == hft::LiquidityRole::Maker
+                            ? result.executions[0] : result.executions[1];
+    EXPECT_EQ(taker.conn_id, 9u);   // aggressor
+    EXPECT_EQ(maker.conn_id, 7u);   // resting owner — different socket
+}
+
 TEST(MatchingEngineTest, CancelRemovesRestingOrder) {
     MatchingEngine engine{{"AAPL"}};
     MatchResult result;
 
-    // Rest a buy at 10000.
     auto buy = make_order('B', 10, 10000);
-    engine.process_order(buy, result);
+    engine.process_order(buy, 1, 1, result);
     ASSERT_TRUE(result.accepted.has_value());
 
-    // Cancel it by token (shares 0 = full cancel).
     CancelOrderMessage cancel{};
     cancel.message_type = 'X';
     std::memcpy(cancel.user_order_token, buy.user_order_token, 14);
-    cancel.shares = swap32(0);
-    engine.process_cancel_order(cancel, result);
+    cancel.shares = swap32(0);                          // full cancel
+    engine.process_cancel_order(cancel, 1, 2, result);
     ASSERT_TRUE(result.cancelled.has_value());
 
-    // The bid is gone: a sell that WOULD have crossed it must not execute.
-    engine.process_order(make_order('S', 10, 10000), result);
-    EXPECT_TRUE(result.executions.empty());
+    engine.process_order(make_order('S', 10, 10000), 2, 3, result);
+    EXPECT_TRUE(result.executions.empty());             // bid is gone → no cross
 }
 
-// Smoke test: many threads hammering process_order on DIFFERENT symbols must not
-// race, deadlock, or crash, and every order must be accepted. Stresses the
-// per-instrument locks, atomic counters, and the shared token map.
-TEST(MatchingEngineTest, ConcurrentDifferentSymbolsNoRace) {
+// Architecture invariant: K INDEPENDENT engine instances (one per worker) run in
+// parallel with NO shared state → race-free by construction. Each thread owns its
+// own engine, as the sharded sequencer model does.
+TEST(MatchingEngineTest, ParallelIndependentEnginesNoRace) {
     constexpr int T = 8, ITERS = 2000;
-    std::vector<std::string> syms;
-    for (int t = 0; t < T; ++t) {
-        std::string s = "SYM" + std::to_string(t);
-        s.resize(8, ' ');                       // pad to the 8-byte stock field
-        syms.push_back(s);
-    }
-    MatchingEngine engine{syms};
-
     std::atomic<int> accepts{0};
     std::vector<std::thread> threads;
     for (int t = 0; t < T; ++t) {
         threads.emplace_back([&, t] {
+            std::string sym = "SYM" + std::to_string(t);
+            sym.resize(8, ' ');
+            MatchingEngine engine{{sym}};               // OWN engine per thread
             for (int k = 0; k < ITERS; ++k) {
-                MatchResult r;                  // per-call result (not shared)
+                MatchResult r;
                 engine.process_order(
-                    make_order((k & 1) ? 'B' : 'S', 10, 10000 + (k % 50),
-                               syms[t].c_str()),
+                    make_order((k & 1) ? 'B' : 'S', 10, 10000 + (k % 50), sym.c_str()),
+                    static_cast<hft::ConnId>(t),
+                    static_cast<hft::SeqNo>(k + 1),     // distinct per order within this engine
                     r);
                 if (r.accepted.has_value()) accepts.fetch_add(1);
             }
         });
     }
     for (auto& th : threads) th.join();
-
-    EXPECT_EQ(accepts.load(), T * ITERS);       // all accepted, no crash/deadlock
+    EXPECT_EQ(accepts.load(), T * ITERS);
 }
