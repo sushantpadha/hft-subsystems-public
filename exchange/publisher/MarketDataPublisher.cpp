@@ -12,13 +12,15 @@ namespace exchange::publisher {
 MarketDataPublisher::MarketDataPublisher(const std::string& ip, int port) {
     socket_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
     if (socket_fd_ < 0) {
-        std::cerr << "Failed to create publisher UDP socket" << std::endl;
+        std::cerr << "[md_publisher] failed to create UDP socket\n";
         return;
     }
 
     dest_addr_.sin_family = AF_INET;
     dest_addr_.sin_port = htons(port);
     inet_pton(AF_INET, ip.c_str(), &dest_addr_.sin_addr);
+
+    std::cout << "[md_publisher] publishing ITCH UDP -> " << ip << ":" << port << "\n";
 }
 
 MarketDataPublisher::~MarketDataPublisher() {

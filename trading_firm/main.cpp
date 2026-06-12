@@ -135,6 +135,9 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent cancel: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " shares=" << swap32(msg.shares) << "\n";
         return {hft::SendStatus::Sent};
     }
 
@@ -179,6 +182,12 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent order: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " side=" << msg.buy_sell_indicator
+                  << " qty=" << swap32(msg.shares)
+                  << " price=" << swap32(msg.price) / 10000.0
+                  << "\n";
         return {hft::SendStatus::Sent};
     }
 
