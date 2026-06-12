@@ -34,7 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
-#include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -57,6 +57,9 @@
 #include "hft/interfaces/venue.hpp"
 
 #include "feed_handler/FeedHandler.hpp"
+#include "hft/types.hpp"
+// #include <views>
+#include <ranges>
 
 using namespace hft::protocol::itch50;
 using namespace hft::common;
@@ -95,112 +98,6 @@ struct BookOrder {
 
 // VenueStream wraps a single UDP endpoint and maintains enough book state to
 // perform aggressive fills and named-order cancels. It is identical in spirit
-// to the one in scenario_player.cpp.
-struct VenueStream {
-    hft::net::UdpSender                        sender;
-    uint64_t                                   next_seq{1};
-    uint64_t                                   next_ref{1001};
-    std::unordered_map<uint64_t, BookOrder>    orders;
-    std::unordered_map<std::string, uint64_t>  ids;
-
-    VenueStream(const std::string& ip, int port)
-        : sender{ip, static_cast<uint16_t>(port)} {}
-
-    // Reset book state between loop iterations.
-    void reset() { orders.clear(); ids.clear(); next_ref = 1001; next_seq = 1; }
-
-    // Send an arbitrary ITCH message body, stamped with the next sequence number.
-    void send_msg(char msg_type, const void* body, size_t body_len) {
-        std::array<std::byte, 512> datagram{};
-        auto body_span = std::span{reinterpret_cast<const std::byte*>(body), body_len};
-        const size_t n = frame(msg_type, body_span, next_seq++, datagram);
-        sender.send({datagram.data(), n});
-    }
-
-    // Add a passive resting order and track it. Returns the order reference number.
-    uint64_t add_order(char side, double price_d, uint32_t qty,
-                       const std::string& sym, const std::string& label = "") {
-        const uint64_t ref = next_ref++;
-        AddOrderMessage msg{};
-        msg.order_reference_number = swap64(ref);
-        msg.buy_sell_indicator     = side;
-        msg.shares                 = swap32(qty);
-        pad_symbol(msg.stock, sym);
-        msg.price                  = swap32(to_ticks(price_d));
-        send_msg('A', &msg, sizeof(msg));
-        orders[ref] = {ref, side, to_ticks(price_d), qty};
-        if (!label.empty()) ids[label] = ref;
-        return ref;
-    }
-
-    // Simulate an aggressive sweep: fills resting orders on the opposite side
-    // at best price first, up to `qty` shares.
-    int aggressive(char aggressor_side, uint32_t qty) {
-        const char resting = (aggressor_side == 'B') ? 'S' : 'B';
-        std::vector<BookOrder*> candidates;
-        for (auto& [r, o] : orders)
-            if (o.side == resting) candidates.push_back(&o);
-        std::sort(candidates.begin(), candidates.end(), [&](BookOrder* a, BookOrder* b) {
-            return (resting == 'S') ? (a->price_ticks < b->price_ticks)
-                                    : (a->price_ticks > b->price_ticks);
-        });
-        int execs = 0;
-        for (BookOrder* o : candidates) {
-            if (qty == 0) break;
-            const uint32_t fill = std::min(qty, o->qty);
-            OrderExecutedMessage msg{};
-            msg.order_reference_number = swap64(o->ref);
-            msg.executed_shares        = swap32(fill);
-            msg.match_number           = swap64(next_ref++);
-            send_msg('E', &msg, sizeof(msg));
-            o->qty -= fill;
-            qty    -= fill;
-            if (o->qty == 0) orders.erase(o->ref);
-            ++execs;
-        }
-        return execs;
-    }
-
-    // Cancel a previously labelled order.
-    void cancel(const std::string& label) {
-        auto it = ids.find(label);
-        if (it == ids.end()) return;
-        auto oit = orders.find(it->second);
-        if (oit == orders.end()) { ids.erase(it); return; }
-        OrderCancelMessage msg{};
-        msg.order_reference_number = swap64(oit->second.ref);
-        msg.canceled_shares        = swap32(oit->second.qty);
-        send_msg('D', &msg, sizeof(msg));
-        orders.erase(oit);
-        ids.erase(it);
-    }
-
-    // Emit a single small random add or cancel to simulate baseline churn.
-    // Keeps the book alive without changing the BBO.
-    void noise_tick(const std::string& sym, double mid, std::mt19937& rng) {
-        std::uniform_int_distribution<> coin(0, 1);
-        std::uniform_real_distribution<> offset(0.03, 0.08);
-        std::uniform_int_distribution<> qty_dist(1, 5);
-
-        if (!orders.empty() && coin(rng) == 0) {
-            // cancel a random existing order
-            auto it = orders.begin();
-            std::advance(it, std::uniform_int_distribution<size_t>(
-                                 0, orders.size() - 1)(rng));
-            OrderCancelMessage msg{};
-            msg.order_reference_number = swap64(it->second.ref);
-            msg.canceled_shares        = swap32(it->second.qty);
-            send_msg('D', &msg, sizeof(msg));
-            orders.erase(it);
-        } else {
-            // add a passive order away from the BBO
-            const char   side  = coin(rng) == 0 ? 'B' : 'S';
-            const double price = (side == 'B') ? mid - offset(rng)
-                                               : mid + offset(rng);
-            add_order(side, price, static_cast<uint32_t>(qty_dist(rng)), sym);
-        }
-    }
-};
 
 // Configuration block filled in by CLI parsing.
 struct Config {
@@ -212,27 +109,7 @@ struct Config {
     bool        loop      = false;
 };
 
-// Publish a symmetric two-sided book with `depth` levels each side.
-// bid_top / ask_top are the best bid/ask prices; levels step by `tick`.
-[[maybe_unused]] static void publish_baseline(VenueStream& vs, const std::string& sym,
-                              double bid_top, double ask_top,
-                              double tick, int depth, uint32_t qty_per_level) {
-    for (int i = 0; i < depth; ++i)
-        vs.add_order('S', ask_top + i * tick, qty_per_level, sym);
-    for (int i = 0; i < depth; ++i)
-        vs.add_order('B', bid_top - i * tick, qty_per_level, sym);
-}
 
-// Emit `duration_ms` worth of baseline noise (one tick every ~10 ms).
-[[maybe_unused]]
-static void run_noise(VenueStream& vs, const std::string& sym, double mid,
-                      int duration_ms, std::mt19937& rng) {
-    const int ticks = duration_ms / 10;
-    for (int i = 0; i < ticks; ++i) {
-        vs.noise_tick(sym, mid, rng);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Plan B node plumbing — NOT graded, AI-allowed (build wiring / networking
@@ -245,21 +122,33 @@ struct NullSink : public hft::IMarketDataSink {
     void on_book_update(const hft::BookUpdate&) override {}
 };
 
-// Minimal OUCH-over-TCP order sender. Mirrors TcpVenueClient in
-// trading_firm/main.cpp, but without the RiskGateway / exec-report plumbing,
-// since this tool only needs to push orders onto the wire.
+struct SentBookOrder {
+    BookOrder order;
+    std::string token {};
+};
+
 struct  OuchVenueClient : public hft::IVenueClient {
     int      fd_{-1};
     bool     connected_{false};
     uint64_t next_token_{100000};
+    hft::net::UdpSender sender;
+    uint64_t next_ref{1};
+    uint8_t venue_id;
+    std::unordered_map<uint64_t, SentBookOrder> orders;
 
-    OuchVenueClient(const std::string& ip, int port) {
+    OuchVenueClient(const std::string& ip, int port, uint32_t venue_id):
+        sender{ip, static_cast<uint16_t>(port)},
+        venue_id(venue_id)
+    {
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) return;
+
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port   = htons(static_cast<uint16_t>(port));
         ::inet_pton(AF_INET, ip.c_str(), &addr.sin_addr);
+
+
         if (::connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
             std::cerr << "[signal_generator] OUCH connect to " << ip << ":" << port
                       << " failed — is the exchange running?\n";
@@ -267,6 +156,7 @@ struct  OuchVenueClient : public hft::IVenueClient {
             fd_ = -1;
             return;
         }
+
         connected_ = true;
         std::cout << "[signal_generator] OUCH connected to " << ip << ":" << port << "\n";
     }
@@ -303,7 +193,7 @@ struct  OuchVenueClient : public hft::IVenueClient {
 
     // Send an EnterOrder and RETURN its token (empty string on failure) so the
     // caller can cancel/replace it later. This is what inject_* should call.
-     std::string send_order(const hft::ChildOrder& order) {
+    std::string send_order(const hft::ChildOrder& order) {
         if (!connected_) return {};
 
         const std::string token = make_token();
@@ -327,6 +217,31 @@ struct  OuchVenueClient : public hft::IVenueClient {
         if (!hft::net::write_all(fd_, buf)) return {};
         return token;
     }
+
+    uint64_t add_order(char side, double price_d, uint8_t qty,
+                       const std::string& sym) {
+        const uint64_t ref = next_ref++;
+        hft::ChildOrder msg{
+            .child_id = swap64(ref),
+            // .symbol 
+            .side = (side == 'B' ? hft::Side::Buy : hft::Side::Sell),
+            .price = to_ticks(price_d),
+            .quantity = qty,
+            .tif = hft::TimeInForce::Day,
+            .venue_id = venue_id
+        };
+
+        pad_symbol(msg.symbol.data(), sym);
+
+        const std::string token = send_order(msg);
+        orders[ref] = {
+            {ref, side, to_ticks(price_d), qty}
+        
+        };
+        // if (!label.empty()) ids[label] = ref;
+        return ref;
+    }
+
     // Cancel a previously sent order by token. shares = 0 cancels the remainder.
     // (No encode_cancel_order in the codec, so we frame CancelOrderMessage 'X'
     //  directly — the struct is POD and the gateway reads it the same way.)
@@ -340,6 +255,54 @@ struct  OuchVenueClient : public hft::IVenueClient {
         std::memcpy(buf.data(), &msg, sizeof(msg));
         hft::net::write_all(fd_, buf);
     }
+
+    void noise_tick(const std::string& sym, double mid, std::mt19937& rng) {
+        std::uniform_int_distribution<> coin(0, 1);
+        std::uniform_real_distribution<> offset(0.03, 0.08);
+        std::uniform_int_distribution<> qty_dist(1, 5);
+
+        if (!orders.empty() && coin(rng) == 0) {
+            // cancel a random existing order
+            auto it = orders.begin();
+            std::advance(it, std::uniform_int_distribution<size_t>(
+                                 0, orders.size() - 1)(rng));
+            
+            cancel(it->second.token, swap32(it->second.order.qty));
+            orders.erase(it);
+        } else {
+            // add a passive order away from the BBO
+            const char   side  = coin(rng) == 0 ? 'B' : 'S';
+            const double price = (side == 'B') ? mid - offset(rng)
+                                               : mid + offset(rng);
+            add_order(side, price, static_cast<uint32_t>(qty_dist(rng)), sym);
+        }
+    }
+
+    // int aggressive(char aggressor_side, uint32_t qty) {
+    //     const char resting = (aggressor_side == 'B') ? 'S' : 'B';
+    //     std::vector<BookOrder*> candidates;
+    //     for (auto& [r, o] : orders)
+    //         if (o.side == resting) candidates.push_back(&o);
+    //     std::sort(candidates.begin(), candidates.end(), [&](BookOrder* a, BookOrder* b) {
+    //         return (resting == 'S') ? (a->price_ticks < b->price_ticks)
+    //                                 : (a->price_ticks > b->price_ticks);
+    //     });
+    //     int execs = 0;
+    //     for (BookOrder* o : candidates) {
+    //         if (qty == 0) break;
+    //         const uint32_t fill = std::min(qty, o->qty);
+    //         OrderExecutedMessage msg{};
+    //         msg.order_reference_number = swap64(o->ref);
+    //         msg.executed_shares        = swap32(fill);
+    //         msg.match_number           = swap64(next_ref++);
+    //         send_msg('E', &msg, sizeof(msg));
+    //         o->qty -= fill;
+    //         qty    -= fill;
+    //         if (o->qty == 0) orders.erase(o->ref);
+    //         ++execs;
+    //     }
+    //     return execs;
+    // }
     
 
     // IVenueClient contract: thin wrapper over send_order.
@@ -347,26 +310,76 @@ struct  OuchVenueClient : public hft::IVenueClient {
         return send_order(order).empty() ? hft::SendResult{hft::SendStatus::Disconnected}
                                          : hft::SendResult{hft::SendStatus::Sent};
     }
-       hft::SendResult send(const hft::CancelOrder& order) override {
+    hft::SendResult send(const hft::CancelOrder& order) override {
         return send_order(order).empty() ? hft::SendResult{hft::SendStatus::Disconnected}
                                          : hft::SendResult{hft::SendStatus::Sent};
     }
+
+
 };
 
+
+// Publish a symmetric two-sided book with `depth` levels each side.
+// bid_top / ask_top are the best bid/ask prices; levels step by `tick`.
+[[maybe_unused]] static void publish_baseline(OuchVenueClient& vs, const std::string& sym,
+                              double bid_top, double ask_top,
+                              double tick, int depth, uint32_t qty_per_level) {
+    for (int i = 0; i < depth; ++i)
+        vs.add_order('S', ask_top + i * tick, qty_per_level, sym);
+    for (int i = 0; i < depth; ++i)
+        vs.add_order('B', bid_top - i * tick, qty_per_level, sym);
+}
+
+// Emit `duration_ms` worth of baseline noise (one tick every ~10 ms).
+[[maybe_unused]]
+static void run_noise(OuchVenueClient& vs, const std::string& sym, double mid,
+                      int duration_ms, std::mt19937& rng) {
+    const int ticks = duration_ms / 10;
+    for (int i = 0; i < ticks; ++i) {
+        vs.noise_tick(sym, mid, rng);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+
+// Minimal OUCH-over-TCP order sender. Mirrors TcpVenueClient in
+// trading_firm/main.cpp, but without the RiskGateway / exec-report plumbing,
+// since this tool only needs to push orders onto the wire.
 // Everything an inject_* function needs: where to send orders (client_a/_b),
 // where to read live book depth (feed + venue ids), and the run parameters.
 struct InjectCtx {
     OuchVenueClient*                  client_a{};   // concrete: exposes send_order + cancel
     OuchVenueClient*                  client_b{};   // only used by xvenue
     const trading::feed::FeedHandler* feed{};
+    std::mutex*                       book_mtx{};   // guards reads of the live book
     hft::VenueId                      venue_a{1};
     hft::VenueId                      venue_b{2};
     std::string                       sym;
     int                               gap_ms{50};
     bool                              decoy{false};
     std::mt19937*                     rng{};
-    uint64_t                          next_id{0};
 };
+
+// Seed a symmetric baseline book on the exchange by sending passive OUCH orders.
+// Plan B scaffolding: the exchange book starts empty, and a signal needs resting
+// liquidity to tilt and to sweep — the agent plays the resting market makers.
+static void seed_baseline(OuchVenueClient& c, const std::string& sym,
+                          double bid_top, double ask_top, double tick,
+                          int depth, uint32_t qty, hft::VenueId venue) {
+    const hft::Symbol s = to_symbol(sym);
+    auto post = [&](hft::Side side, double px) {
+        hft::ChildOrder o{};
+        o.symbol   = s;
+        o.side     = side;
+        o.price    = static_cast<hft::Price>(to_ticks(px));
+        o.quantity = qty;
+        o.tif      = hft::TimeInForce::Day;
+        o.venue_id = venue;
+        c.send_order(o);
+    };
+    for (int i = 0; i < depth; ++i) post(hft::Side::Sell, ask_top + i * tick);
+    for (int i = 0; i < depth; ++i) post(hft::Side::Buy,  bid_top - i * tick);
+}
 
 // ---------------------------------------------------------------------------
 // Groups 3 & 4: implement the four functions below — GRADED, your own work.
@@ -401,24 +414,52 @@ struct InjectCtx {
 static void inject_imbalance(InjectCtx& ctx) {
     const hft::Symbol sym = to_symbol(ctx.sym);
     constexpr int TOP_N = 3;
-    const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
-    if (!st) {
-        std::cerr << "[imbalance] get_venue_state() is null — Group 1 has not yet "
-                     "implemented depth reads; cannot size the signal.\n";
+
+    // (a) Seed baseline liquidity, then wait until our feed reflects it — the
+    //     orders must round-trip exchange -> matching engine -> MD publisher ->
+    //     our feed thread before get_venue_state() shows any depth.
+    seed_baseline(*ctx.client_a, ctx.sym, 100.01, 100.02, 0.01, TOP_N, 10, ctx.venue_a);
+    for (int i = 0; i < 200; ++i) {  // ~2s cap
+        bool ready = false;
+        {
+            std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+            const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+            ready = st && st->depth_at(sym, hft::Side::Sell, 0).qty > 0;
+        }
+        if (ready) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Snapshot the book under the lock — the feed thread mutates it concurrently,
+    // and get_venue_state() returns a pointer INTO that live structure, so we copy
+    // out the scalars we need and never deref the pointer outside the lock.
+    hft::Quantity bid_vol = 0, ask_vol = 0;
+    hft::Price    best_bid = 0, best_ask = 0;
+    bool          have_book = false;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+        if (st) {
+            have_book = true;
+            for (int lvl = 0; lvl < TOP_N; ++lvl) {
+                bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
+                ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
+            }
+            best_bid = st->depth_at(sym, hft::Side::Buy,  0).price;
+            best_ask = st->depth_at(sym, hft::Side::Sell, 0).price;
+        }
+    }
+    if (!have_book) {
+        std::cerr << "[imbalance] no venue state yet — is the exchange publishing "
+                     "ITCH on the --base-port this agent is listening on?\n";
         return;
     }
-    hft::Quantity bid_vol = 0, ask_vol = 0;
-    for (int lvl = 0; lvl < TOP_N; ++lvl) {
-        bid_vol += st->depth_at(sym, hft::Side::Buy,  lvl).qty;
-        ask_vol += st->depth_at(sym, hft::Side::Sell, lvl).qty;
-    }
-    const hft::Price best_bid = st->depth_at(sym, hft::Side::Buy,  0).price;
-    const hft::Price best_ask = st->depth_at(sym, hft::Side::Sell, 0).price;
+
     hft::Quantity x = (bid_vol == 0) ? 1 : bid_vol;
     while (3 * x <= 7 * ask_vol) x *= 2;
     const hft::Quantity extra = (x > bid_vol) ? (x - bid_vol) : 0;
 
-    if(extra>0){
+    if (extra > 0) {
         hft::ChildOrder big_bid{};
         big_bid.symbol   = sym;
         big_bid.side     = hft::Side::Buy;
@@ -434,11 +475,20 @@ static void inject_imbalance(InjectCtx& ctx) {
             return;
         }
     }
-    if(ctx.decoy) return;
+    if (ctx.decoy) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
 
-    const hft::Quantity sweep_qty =
-        st->depth_at(sym, hft::Side::Sell, 0).qty + st->depth_at(sym, hft::Side::Sell, 1).qty;
+    // Re-read sweep size under the lock — do NOT reuse the earlier pointer, the
+    // book may have moved during the sleep.
+    hft::Quantity sweep_qty = 0;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+        if (st)
+            sweep_qty = st->depth_at(sym, hft::Side::Sell, 0).qty
+                      + st->depth_at(sym, hft::Side::Sell, 1).qty;
+    }
+
     hft::ChildOrder sweep{};
     sweep.symbol   = sym;
     sweep.side     = hft::Side::Buy;
@@ -460,7 +510,9 @@ static void inject_imbalance(InjectCtx& ctx) {
 // Decoy variant: make A reprice on a single tiny one-lot print, then snap back
 // within a few ms — no real information, B should not follow.
 static void inject_xvenue(InjectCtx& ctx) {
-   (void) ctx;
+    // TODO: GRADED — implement the cross-venue arbitrage signal.
+    // README §Signal Event Designs §2 (XYZ). gap_ms maps to the 30 ms window.
+    (void)ctx;
 }
 
 // 3. Momentum (README §Signal Event Designs §3a)
@@ -491,12 +543,71 @@ static void inject_momentum(InjectCtx& ctx) {
 // Contrast with momentum: identical surface pattern, but thin/one-off with no
 // follow-on flow — the correct action is to SELL, not buy.
 static void inject_mean_reversion(InjectCtx& ctx) {
-    // TODO: GRADED — implement the mean-reversion signal.
-    // README §Signal Event Designs §3b (REV). Spike must be followed by a
-    // liquidity refill, not by more aggression.
-    (void)ctx;
-}
+    // TODO(group3,group4): implement the mean-reversion signal.
+    // See the required sequence above and the event timeline in README
+    // §Signal Event Designs §3b (REV, t=100–150 ms).
+    // Key: the spike must be followed by liquidity refill, not by more aggression.
 
+    const hft::Symbol sym = to_symbol(ctx.sym);
+    const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
+    
+    if (!st)
+        throw std::runtime_error("FeedHandler get_venue_state not implemented");
+    
+    if(ctx.client_a == nullptr) 
+        throw std::runtime_error("No Venue Specified to inject_mean_reversion");
+    
+    
+    std::vector<hft::DepthEntry> sell_orders;
+    for(int i = 0; ; i++) {
+        hft::DepthEntry entry = st->depth_at(sym, hft::Side::Sell, i);
+        if(entry.price == 0 && entry.qty == 0) break;
+        sell_orders.push_back(entry);
+    }
+
+    if(sell_orders.empty()) throw std::runtime_error("No sell orders to sweep!");
+
+    // (b)
+    run_noise(*ctx.client_a, ctx.sym, 100.005, 100, *ctx.rng);
+    
+    // lets just remove all sell orders and keep the last one
+    // even if it changes from 100.01 to 100.1, the ticks it goes up by is only 4.5
+
+    int64_t max_price = std::ranges::max(sell_orders, {}, &hft::DepthEntry::price).price;
+    double max_price_d = max_price / 10000.0;
+
+    auto quantities =
+        sell_orders
+        | std::views::filter([max_price](const hft::DepthEntry& o) {
+            return o.price < max_price;
+        })
+        | std::views::transform([](const hft::DepthEntry& o) {
+            return o.qty;
+        });
+
+    [[maybe_unused]]
+    uint32_t qty_to_sweep =
+        std::accumulate(
+            quantities.begin(),
+            quantities.end(),
+            uint32_t{0}
+        );
+
+    // (c)
+    // ctx.client_a->aggressive('B', qty_to_sweep);
+
+    // (d)
+    std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
+
+    if(!ctx.decoy) {
+        // (e)
+        for (int i = 0; i < 9; ++i) {
+            double price = 100.01 + i * 0.01;
+            if(price >= max_price_d) break;
+            ctx.client_a->add_order('S', price, 5, ctx.sym);
+        }
+    }
+}
 // ---------------------------------------------------------------------------
 // Provided — main entry point (Plan B wiring)
 // ---------------------------------------------------------------------------
@@ -526,15 +637,12 @@ int main(int argc, char** argv) {
     std::mt19937 rng{std::random_device{}()};
 
     // --- write side: OUCH order senders (one per venue) ---
-    OuchVenueClient client_a{cfg.ip, exchange_port};
-    OuchVenueClient client_b{cfg.ip, exchange_port + 1};  // only used by xvenue
+    OuchVenueClient client_a{cfg.ip, exchange_port, 0};
+    OuchVenueClient client_b{cfg.ip, exchange_port + 1, 1};  // only used by xvenue
 
     // --- read side: FeedHandler fed from the exchange's ITCH feed ---
-    // Heap-allocate: sizeof(FeedHandler) is ~24 MB (inline per-symbol books),
-    // far larger than the 8 MB stack, so a stack local would overflow.
     NullSink sink;
-    auto feed_owner = std::make_unique<trading::feed::FeedHandler>(sink);
-    trading::feed::FeedHandler& feed = *feed_owner;
+    trading::feed::FeedHandler feed{sink};
 
     // Background receive loop(s) keep the FeedHandler's book current.
     // NOTE: the feed thread writes the book while an inject_* reads it from the
@@ -542,6 +650,7 @@ int main(int argc, char** argv) {
     // nullptr stub) but must be made safe (single-writer / locking) once Group 1
     // implements depth reads.
     std::atomic<bool> stop{false};
+    std::mutex        book_mtx;   // guards the FeedHandler book: feed thread vs inject reads
     auto feed_loop = [&](uint16_t port, hft::VenueId vid) {
         hft::net::UdpReceiver rx{port};
         if (!rx.is_valid()) {
@@ -553,6 +662,7 @@ int main(int argc, char** argv) {
         while (!stop.load(std::memory_order_relaxed)) {
             auto r = rx.recv(buf);
             if (!r.ok()) continue;  // timeout / transient
+            std::lock_guard<std::mutex> lk(book_mtx);
             feed.handle_packet(reinterpret_cast<const char*>(buf.data()), r.value(), vid);
         }
     };
@@ -571,6 +681,7 @@ int main(int argc, char** argv) {
     ctx.client_a = &client_a;
     ctx.client_b = &client_b;
     ctx.feed     = &feed;
+    ctx.book_mtx = &book_mtx;
     ctx.venue_a  = hft::VenueId{1};
     ctx.venue_b  = hft::VenueId{2};
     ctx.gap_ms   = cfg.gap_ms;
