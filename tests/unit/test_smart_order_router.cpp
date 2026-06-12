@@ -35,17 +35,9 @@ static hft::ParentOrder make_parent(hft::Quantity qty) {
 TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
     MockVenueClient v1, v2;
     hft::FixedVector<hft::VenueDetails, 8> details;
-    details[0].client = &v1;
-    details[0].ip = 0;
-    details[0].name="a";
-    details[0].port=0;
-    details[0].id = 1;
-
-    details[0].client = &v2;
-    details[0].ip = 0;
-    details[0].name="b";
-    details[0].port=1;
-    details[0].id = 1;
+  
+    details.push_back({.id =0, .name="a", .ip = "0", .port = 0, .client = &v1});
+    details.push_back({.id =2, .name="b", .ip = "0", .port = 0, .client = &v2});
 
     SmartOrderRouter sor{details};
     hft::FixedVector<hft::ChildOrder, 16> children{};
