@@ -204,6 +204,10 @@ void MatchingEngine::process_order(
         std::lock_guard<std::mutex> lk(token_mtx_);
         token_to_id_[std::string(order.user_order_token,14)] = {ref,idx,side};
     }
+
+    if(out_result.accepted) {
+        std::memcpy(out_result.accepted->symbol.data(), order.stock, 8);
+    }
 }
 
 void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, MatchResult& out_result){
