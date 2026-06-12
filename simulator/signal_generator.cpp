@@ -509,11 +509,113 @@ static void inject_imbalance(InjectCtx& ctx) {
 //
 // Decoy variant: make A reprice on a single tiny one-lot print, then snap back
 // within a few ms — no real information, B should not follow.
+
 static void inject_xvenue(InjectCtx& ctx) {
-    // TODO: GRADED — implement the cross-venue arbitrage signal.
-    // README §Signal Event Designs §2 (XYZ). gap_ms maps to the 30 ms window.
-    (void)ctx;
+    const hft::Symbol sym = to_symbol(ctx.sym);
+    const int decoy_gap_ms = 50;
+    const int TOP_N = 3;
+
+    seed_baseline(*ctx.client_a, ctx.sym, 100.01, 100.02, 0.01, TOP_N, 10, ctx.venue_a);
+    seed_baseline(*ctx.client_b, ctx.sym, 100.01, 100.02, 0.01, TOP_N, 10, ctx.venue_b);
+    for (int i = 0; i < 200; ++i) {  // ~2s cap
+        bool ready = false;
+        {
+            std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+            const hft::IVenueState* st_a = ctx.feed->get_venue_state(ctx.venue_a);
+            const hft::IVenueState* st_b = ctx.feed->get_venue_state(ctx.venue_b);
+            ready = st_a && st_a->depth_at(sym, hft::Side::Sell, 0).qty > 0 && st_b && st_b->depth_at(sym, hft::Side::Sell, 0).qty > 0;
+        }
+        if (ready) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    hft::Price    ask_price_a = 0, best_ask_b = 0;
+    hft::Quantity vol_a = 0, sweep_qty_b = 0;
+    hft::VenueId  vid_a = 0, vid_b = 0;
+    bool have_book = false;
+    {
+        std::lock_guard<std::mutex> lk(*ctx.book_mtx);
+        const hft::IVenueState* st_a = ctx.feed->get_venue_state(ctx.venue_a);
+        const hft::IVenueState* st_b = ctx.feed->get_venue_state(ctx.venue_b);
+        if (st_a && st_b) {
+            have_book   = true;
+            vid_a       = st_a->venue_id();
+            vid_b       = st_b->venue_id();
+            ask_price_a = st_a->build_update(sym, 0, {}).ask_price;
+            vol_a       = st_a->depth_at(sym, hft::Side::Sell, 0).qty
+                        + st_a->depth_at(sym, hft::Side::Sell, 1).qty;
+            best_ask_b  = st_b->build_update(sym, 0, {}).ask_price;
+            sweep_qty_b = st_b->depth_at(sym, hft::Side::Sell, 0).qty
+                        + st_b->depth_at(sym, hft::Side::Sell, 1).qty;
+        }
+    }
+    if (!have_book) {
+        std::cerr << "[xvenue] get_venue_state() is null on one or both venues\n";
+        return;
+    }
+    if (sweep_qty_b == 0) sweep_qty_b = 10;
+
+    if(ctx.decoy){
+        hft::ChildOrder sweep_decoy{
+            .symbol   = sym,
+            .side     = hft::Side::Sell,
+            .price    = ask_price_a + 100,
+            .quantity = vol_a,
+            .tif      = hft::TimeInForce::Day,
+            .venue_id = vid_a
+        };
+        const std::string bid_token = ctx.client_a->send_order(sweep_decoy);
+        std::this_thread::sleep_for(std::chrono::milliseconds(decoy_gap_ms));
+        ctx.client_a->cancel(bid_token);
+        return;
+    }
+
+    hft::Quantity buy_quantity_a = (vol_a == 0) ? 10 : vol_a;
+    hft::ChildOrder sweep_a{
+        .symbol   = sym,
+        .side     = hft::Side::Buy,
+        .price    = ask_price_a + 300,
+        .quantity = buy_quantity_a,
+        .tif      = hft::TimeInForce::Day,
+        .venue_id = vid_a
+    };
+    ctx.client_a->send_order(sweep_a);
+
+    hft::ChildOrder bids_a{
+        .symbol   = sym,
+        .side     = hft::Side::Buy,
+        .price    = ask_price_a + 200,
+        .quantity = buy_quantity_a,
+        .tif      = hft::TimeInForce::Day,
+        .venue_id = vid_a
+    };
+    ctx.client_a->send_order(bids_a);
+
+    //wait and then publish to b;
+    std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
+
+    hft::ChildOrder sweep_b{
+        .symbol   = sym,
+        .side     = hft::Side::Buy,
+        .price    = best_ask_b + 300,
+        .quantity = sweep_qty_b,
+        .tif      = hft::TimeInForce::Day,
+        .venue_id = vid_b
+    };
+    ctx.client_b->send_order(sweep_b);
+
+    hft::ChildOrder bids_b{
+        .symbol   = sym,
+        .side     = hft::Side::Buy,
+        .price    = best_ask_b + 200,
+        .quantity = sweep_qty_b,
+        .tif      = hft::TimeInForce::Day,
+        .venue_id = vid_b
+    };
+   
+    ctx.client_b->send_order(bids_b);
 }
+
 
 // 3. Momentum (README §Signal Event Designs §3a)
 //
