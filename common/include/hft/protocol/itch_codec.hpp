@@ -97,21 +97,12 @@ inline Result<OrderCancelMessage> decode_cancel(std::span<const std::byte> body)
     return msg;
 }
 
-inline Result<OrderReplaceMessage> decode_replace(std::span<const std::byte> body) {
-    if (body.size() < sizeof(OrderReplaceMessage))
-        return Error{"OrderReplaceMessage body too short"};
-    OrderReplaceMessage msg{};
-    std::memcpy(&msg, body.data(), sizeof(msg));
-    return msg;
-}
-
 // ── per-type encode (struct → body bytes) ────────────────────────────────────
 template <typename T>
 concept OrderMessage = std::is_same_v<T, AddOrderMessage>
                         || std::is_same_v<T, OrderExecutedMessage>
                         || std::is_same_v<T, OrderCancelMessage>
-                        || std::is_same_v<T, OrderExecutedWithPriceMessage>
-                        || std::is_same_v<T, OrderReplaceMessage>;
+                        || std::is_same_v<T, OrderExecutedWithPriceMessage>;
 
 template<OrderMessage T>
 inline size_t encode_order(const T& msg, std::span<std::byte> out) {
@@ -133,8 +124,7 @@ inline size_t encode_executed(const OrderExecutedMessage& msg, std::span<std::by
 using AnyItchMessage = std::variant<
     AddOrderMessage,
     OrderExecutedMessage,
-    OrderCancelMessage,
-    OrderReplaceMessage
+    OrderCancelMessage
 >;
 
 // Decode a FrameView all the way to a typed message.
@@ -153,11 +143,6 @@ inline Result<AnyItchMessage> decode_message(const FrameView& frame) {
         }
         case 'D': {
             auto r = decode_cancel(frame.body);
-            if (!r.ok()) return r.error();
-            return AnyItchMessage{r.value()};
-        }
-        case 'U': {
-            auto r = decode_replace(frame.body);
             if (!r.ok()) return r.error();
             return AnyItchMessage{r.value()};
         }

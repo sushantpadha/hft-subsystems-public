@@ -55,7 +55,7 @@ bool MatchingEngine::do_enter(hft::Side S,
                 hft::Price P, 
                 hft::Quantity Q, 
                 const char* token, 
-                size_t /*book_idx*/,
+                size_t book_idx,
                 hft::OrderBook<N>& book, 
                 MatchResult& out_result){
     
@@ -85,6 +85,7 @@ bool MatchingEngine::do_enter(hft::Side S,
 
         if(qty_left > 0){
             book.add_order(S,ref,limit_price,qty_left);
+            token_to_id_[std::string(token,14)] = {ref,book_idx,S};
         }
 
         Accept a{};
@@ -96,7 +97,7 @@ bool MatchingEngine::do_enter(hft::Side S,
         out_result.accepted = a;
         return qty_left > 0;
     }
-
+    
     while(qty_left > 0){
         hft::BBO b = book.get_bbo();
 
@@ -120,6 +121,7 @@ bool MatchingEngine::do_enter(hft::Side S,
 
     if(qty_left > 0){
         book.add_order(S,ref,limit_price,qty_left);
+        token_to_id_[std::string(token,14)] = {ref,book_idx,S};
     }
 
     Accept a{};

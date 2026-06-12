@@ -40,7 +40,6 @@ void SmartOrderRouter::route_order(
     const hft::CancelOrder& parent,
     hft::FixedVector<hft::CancelOrder, 16>& out_child_orders //! was EnterOrderMessage,8
 ) {
-
     //First convert each parent order to a child order and send it to appropriate venue
     for(size_t i =0;i<venue_details_.size();i++){
         if(venue_details_[i].id==parent.venue_id){
@@ -51,7 +50,7 @@ void SmartOrderRouter::route_order(
     out_child_orders.push_back(parent);
 
 
-
+   
 }
 
 void SmartOrderRouter::add_venue(hft::IVenueClient* venue) {
@@ -64,13 +63,12 @@ void SmartOrderRouter::add_venue_details(hft::FixedVector<hft::VenueDetails, 8> 
 }
 
 void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAcceptedMessage& msg){
-     total_orders_.fetch_add(hft::common::swap32(msg.shares), std::memory_order_relaxed);
+     total_orders_.fetch_add(msg.shares,std::memory_order_relaxed);
 }
-
-void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
+   void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
 {
      total_fills_.fetch_add(hft::common::swap32(msg.executed_shares), std::memory_order_relaxed);
-     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token, 14)];
+     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token)];
      total_slip_.fetch_add((int)actual_price-(int)hft::common::swap32(msg.executed_price));
 
 }
@@ -86,7 +84,7 @@ void SmartOrderRouter::on_order_cancelled(const hft::protocol::ouch42::OrderCanc
 
 int SmartOrderRouter::get_fills(){
     return total_fills_.load();
-}
+}  
 double SmartOrderRouter::get_fill_rate(){
     return (double)total_fills_.load()/total_orders_.load();
 }

@@ -186,10 +186,6 @@ void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue
             _sym = slot->symbol_for_order(oid); // before cancel (order may be removed)
             changed = slot->cancel_order(oid);
         }
-        else if constexpr (std::is_same_v<Msg, itch::OrderReplaceMessage>)
-        {
-            // ! not handled
-        }
     }, decoded.value());
 
     if (changed)

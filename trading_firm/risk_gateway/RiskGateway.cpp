@@ -14,9 +14,8 @@ void write_reason(char *out_reject_reason, const std::string &message) {
 }
 
 bool RiskGateway::validate_order(
-    const hft::protocol::ouch42::EnterOrderMessage& order,
-    char* out_reject_reason
-) {
+    const hft::protocol::ouch42::EnterOrderMessage &order,
+    char *out_reject_reason) {
   // TODO(group4): Implement the outbound pre-trade risk checks — the last gate
   // before an order hits the wire (see README §1, subsystem 4).
   //
@@ -34,7 +33,7 @@ bool RiskGateway::validate_order(
   // Stretch (README §6.9): position & notional limits, global kill-switch,
   // duplicate-order detection, self-trade prevention.
 
-  if(hft::common::swap32(order.shares) > max_shares_) {
+  if (hft::common::swap32(order.shares) > max_shares_) {
     write_reason(out_reject_reason, "ERR_SIZE");
     return false;
   }

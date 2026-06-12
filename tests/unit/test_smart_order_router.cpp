@@ -63,9 +63,19 @@ TEST(SmartOrderRouterTest, SplitsParentAcrossVenues) {
 // Each child order in out_child_orders must be well-formed: parent's symbol
 // and side, non-zero quantity, and distinct child_ids.
 TEST(SmartOrderRouterTest, BuildsValidChildOrders) {
-    MockVenueClient v1;
+    MockVenueClient v1, v2;
     hft::FixedVector<hft::VenueDetails, 8> details;
-    details.push_back({hft::VenueId{0}, "a", nullptr, 0, &v1});
+    details[0].client = &v1;
+    details[0].ip = 0;
+    details[0].name="a";
+    details[0].port=0;
+    details[0].id = 1;
+
+    details[0].client = &v2;
+    details[0].ip = 0;
+    details[0].name="b";
+    details[0].port=1;
+    details[0].id = 1;
 
     SmartOrderRouter sor{details};
     hft::FixedVector<hft::ChildOrder, 16> children{};
