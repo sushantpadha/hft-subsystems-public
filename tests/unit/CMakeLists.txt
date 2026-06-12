@@ -57,3 +57,12 @@ target_link_libraries(feed_event_loop_tests PRIVATE
     trading_firm_feed_event_loop
 )
 gtest_discover_tests(feed_event_loop_tests)
+
+# RiskFeedTap market-data tap. Test code is AI-allowed (plumbing, not graded).
+add_executable(risk_feed_tap_tests test_risk_feed_tap.cpp)
+target_link_libraries(risk_feed_tap_tests PRIVATE
+    hft_common
+    GTest::gtest_main
+    trading_firm_risk
+)
+gtest_discover_tests(risk_feed_tap_tests)
