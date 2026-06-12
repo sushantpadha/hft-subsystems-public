@@ -21,7 +21,6 @@ struct WorkItem{
 
     WorkItem(): conn_id(0), seq(0), kind(0), route_stock{}, enter{} {}
 
-
 };
 
 struct ResponseItem{
