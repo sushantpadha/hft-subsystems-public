@@ -55,7 +55,6 @@ bool MatchingEngine::do_enter(hft::Side S,
                 hft::Price P, 
                 hft::Quantity Q, 
                 const char* token, 
-                size_t book_idx,
                 hft::OrderBook<N>& book, 
                 MatchResult& out_result){
     
@@ -85,7 +84,6 @@ bool MatchingEngine::do_enter(hft::Side S,
 
         if(qty_left > 0){
             book.add_order(S,ref,limit_price,qty_left);
-            token_to_id_[std::string(token,14)] = {ref,book_idx,S};
         }
 
         Accept a{};
@@ -121,7 +119,6 @@ bool MatchingEngine::do_enter(hft::Side S,
 
     if(qty_left > 0){
         book.add_order(S,ref,limit_price,qty_left);
-        token_to_id_[std::string(token,14)] = {ref,book_idx,S};
     }
 
     Accept a{};
@@ -166,8 +163,30 @@ void MatchingEngine::process_order(
 // };
     out_result.clear();
     auto idx = find_sym(mix(symbol_int(order.stock)));
+
+    if(idx == static_cast<size_t>(-1)){
+        Reject r{};
+        std::memcpy(r.user_order_token.data(),order.user_order_token,14);
+        r.reason = hft::RejectReason::UnknownOrder;
+        r.timestamp = hft::now();
+        out_result.rejected = r;
+        return;
+    }
+
+    hft::Price p = to_price(order.price);
+
+    if(p <= 0){
+        Reject r{};
+        std::memcpy(r.user_order_token.data(),order.user_order_token,14);
+        r.reason = hft::RejectReason::BadPrice;
+        r.timestamp = hft::now();
+        out_result.rejected = r;
+        return;
+
+    }
     auto ref = next_order_ref_++;
     auto side = to_side(order.buy_sell_indicator);
+
 
     bool rested;
     {
@@ -177,7 +196,6 @@ void MatchingEngine::process_order(
                 to_price(order.price),
                 hft::common::swap32(order.shares),
                 order.user_order_token,
-                idx,
                 books_[idx],
                 out_result);
     }
@@ -196,7 +214,15 @@ void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrd
     {
         std::lock_guard<std::mutex> lk(token_mtx_);
         auto it = token_to_id_.find(key);
-        if(it == token_to_id_.end()) return;
+        if(it == token_to_id_.end()) {
+            Reject r{};
+            std::memcpy(r.user_order_token.data(),order.user_order_token,14);
+            r.reason = hft::RejectReason::UnknownOrder;
+            r.timestamp = hft::now();
+            out_result.rejected = r;
+            return;
+
+        }
         r = it->second;
     }
 
