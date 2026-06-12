@@ -37,6 +37,17 @@ TEST(OrderToken, FirmIdClampsByModulo) {
     EXPECT_EQ(token_firm_id(make_order_token(101, 5)), 1);
 }
 
+TEST(OrderToken, StripFirmPrefixRecoversOriginalUnprefixedForm) {
+    // Original un-prefixed wire form was "%014llu" of the order id.
+    EXPECT_EQ(sv(strip_firm_prefix(make_order_token(7, 100000))), "00000000100000");
+    EXPECT_EQ(sv(strip_firm_prefix(make_order_token(42, 1))),     "00000000000001");
+    // Same order id, any firm -> identical stripped token.
+    EXPECT_EQ(sv(strip_firm_prefix(make_order_token(1, 555))),
+              sv(strip_firm_prefix(make_order_token(2, 555))));
+    // Stripped token still decodes to the same id.
+    EXPECT_EQ(token_order_id(strip_firm_prefix(make_order_token(9, 100000))), 100000u);
+}
+
 TEST(OrderToken, CounterWrapsAtTwelveDigits) {
     const OrderToken t = make_order_token(3, ORDER_TOKEN_MAX_COUNT + 1);  // 1e12 -> 0
     EXPECT_EQ(token_order_id(t), 0u);

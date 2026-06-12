@@ -14,10 +14,8 @@ private:
     hft::FixedVector<hft::IVenueClient*, 8> venues_;
     hft::FixedVector<hft::VenueDetails, 8> &venue_details_;
     uint64_t next_token_id_{100000};
-    uint8_t firm_id_;  // per-firm token prefix, assigned at startup
 public:
-    SmartOrderRouter( hft::FixedVector<hft::VenueDetails, 8> &venue_details, uint8_t firm_id = 0)
-        : venue_details_(venue_details), firm_id_(firm_id) {
+    SmartOrderRouter( hft::FixedVector<hft::VenueDetails, 8> &venue_details): venue_details_(venue_details){
 
     }
     virtual ~SmartOrderRouter() = default;

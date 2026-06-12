@@ -67,4 +67,18 @@ inline uint64_t token_order_id(const OrderToken& t) noexcept {
     return detail::parse_digits(t, ORDER_TOKEN_FIRM_DIGITS, ORDER_TOKEN_COUNT_DIGITS);
 }
 
+// The un-prefixed token: the order id zero-padded across the full 14 bytes,
+// i.e. the form a firm would have produced before prefixing ("%014llu"). Lets
+// the wire boundary strip the prefix on inbound reports so nothing downstream
+// needs to know prefixes exist.
+inline OrderToken strip_firm_prefix(const OrderToken& t) noexcept {
+    char buf[OrderToken{}.size() + 1];
+    std::snprintf(buf, sizeof(buf), "%0*llu",
+                  static_cast<int>(OrderToken{}.size()),
+                  static_cast<unsigned long long>(token_order_id(t)));
+    OrderToken out{};
+    std::memcpy(out.data(), buf, out.size());
+    return out;
+}
+
 }  // namespace hft

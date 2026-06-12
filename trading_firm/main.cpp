@@ -177,6 +177,17 @@ struct TcpVenueClient : public hft::IVenueClient {
 
 
 private:
+    // Strip the firm prefix back to the original un-prefixed token in place, so
+    // everything downstream (StrategyEngine, SOR) sees tokens in their original
+    // form and never needs to know prefixes exist. The prefix lives only on the
+    // wire — added in send(), removed here.
+    static void strip_token(char* token14) {
+        hft::OrderToken t{};
+        std::memcpy(t.data(), token14, t.size());
+        const hft::OrderToken s = hft::strip_firm_prefix(t);
+        std::memcpy(token14, s.data(), s.size());
+    }
+
     void recv_loop() {
         std::array<std::byte, 1> type_buf{};
         while (!g_stop) {
@@ -187,19 +198,25 @@ private:
                 std::array<std::byte, sizeof(OrderAcceptedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = decode_accepted(body);
-                if (r.ok()) exec_report_router_.on_order_accepted(r.value());
+                if (r.ok()) {
+                    auto msg = r.value();
+                    strip_token(msg.user_order_token);
+                    exec_report_router_.on_order_accepted(msg);
+                }
 
             } else if (type == 'E') {
                 std::array<std::byte, sizeof(OrderExecutedMessage)-1> body{};
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = hft::protocol::ouch42::decode_executed(body);
                 if (r.ok()) {
+                    auto msg = r.value();
+                    strip_token(msg.user_order_token);
                     std::cout << "[venue_client] Executed: token="
-                              << std::string_view(r.value().user_order_token, 14)
-                              << "  shares=" << swap32(r.value().executed_shares)
-                              << "  price="  << swap32(r.value().executed_price) / 10000.0
+                              << std::string_view(msg.user_order_token, 14)
+                              << "  shares=" << swap32(msg.executed_shares)
+                              << "  price="  << swap32(msg.executed_price) / 10000.0
                               << "\n";
-                    exec_report_router_.on_order_executed(r.value());
+                    exec_report_router_.on_order_executed(msg);
                 }
 
             } else if (type == 'C') {
@@ -207,9 +224,11 @@ private:
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = hft::protocol::ouch42::decode_cancelled(body);
                 if (r.ok()) {
+                    auto msg = r.value();
+                    strip_token(msg.user_order_token);
                     std::cout << "[venue_client] Cancelled: token="
-                              << std::string_view(r.value().user_order_token, 14) << "\n";
-                    exec_report_router_.on_order_cancelled(r.value());
+                              << std::string_view(msg.user_order_token, 14) << "\n";
+                    exec_report_router_.on_order_cancelled(msg);
                 }
 
             } else if (type == 'J') {
@@ -217,9 +236,11 @@ private:
                 if (!hft::net::read_exact(fd_, body)) break;
                 auto r = hft::protocol::ouch42::decode_rejected(body);
                 if (r.ok()) {
+                    auto msg = r.value();
+                    strip_token(msg.user_order_token);
                     std::cerr << "[venue_client] Rejected: reason="
-                              << r.value().reject_reason << "\n";
-                    exec_report_router_.on_order_rejected(r.value());
+                              << msg.reject_reason << "\n";
+                    exec_report_router_.on_order_rejected(msg);
                 }
             }
         }
@@ -268,7 +289,7 @@ int main(int argc, char** argv) {
     hft::FixedVector<hft::VenueDetails, 8> venue_details;
     venue_details.push_back({hft::VenueId{0}, venue_name.c_str(), exchange_ip.c_str(), static_cast<uint16_t>(exchange_port), &venue});
 
-    trading::sor::SmartOrderRouter sor{venue_details, firm_id};
+    trading::sor::SmartOrderRouter sor{venue_details};
     trading::strategy::StrategyEngine        strategy{sor};
     trading::strategy::MomentumStrategy      momentum{strategy.ctx()};
     trading::strategy::MeanReversionStrategy mean_rev{strategy.ctx()};
