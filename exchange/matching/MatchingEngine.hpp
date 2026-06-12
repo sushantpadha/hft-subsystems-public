@@ -1,7 +1,5 @@
 #pragma once
 
-#include<atomic>
-#include<mutex> 
 #include <unordered_map>
 #include <string>
 #include "hft/order_book.hpp"
@@ -28,13 +26,15 @@ private:
     static constexpr size_t N = 256;
     std::vector<uint64_t> keys_ = std::vector<uint64_t>(2048);
 
-    struct alignas(64) PaddedMutex { std::mutex m; };
-    std::vector<PaddedMutex> book_locks_ = std::vector<PaddedMutex>(2048);
-    std::mutex token_mtx_;
-
     std::vector<hft::OrderBook<N>> books_ = std::vector<hft::OrderBook<N>>(2048);
-    std::atomic<uint64_t> next_match_id_{1000000};
-    std::atomic<uint64_t> next_order_ref_{500000};
+
+    struct Owner{
+        hft::ConnId conn;
+        hft::OrderToken token;
+        hft::Quantity remaining;
+    };
+
+    std::unordered_map<hft::OrderId,Owner> id_to_owner_;
 
     struct OrderRef{
         hft::OrderId id;
@@ -44,11 +44,15 @@ private:
 
     std::unordered_map<std::string,OrderRef> token_to_id_;
 
+
     bool do_enter(hft::Side S,
                   hft::OrderId ref,
                   hft::Price P,
                   hft:: Quantity Q,
                   const char* token,
+                  size_t book_idx,
+                  hft::ConnId conn_id,
+                  hft::SeqNo seq,
                   hft::OrderBook<N>& book,
                   MatchResult& out_result);
 
@@ -64,11 +68,15 @@ public:
 
     void process_order(
         const hft::protocol::ouch42::EnterOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) override;
 
     void process_cancel_order(
         const hft::protocol::ouch42::CancelOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) override;
 

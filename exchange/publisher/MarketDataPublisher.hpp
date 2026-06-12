@@ -15,6 +15,8 @@
 
 namespace exchange::publisher {
 
+namespace itch50 = hft::protocol::itch50;   // local alias for the publish() overloads
+
 class MarketDataPublisher {
 private:
     int socket_fd_;
@@ -26,6 +28,12 @@ private:
 public:
     MarketDataPublisher(const std::string& ip, int port);
     ~MarketDataPublisher();
+
+    //overloads so that std::visit works appropriately
+    void publish(const itch50::AddOrderMessage& m){ publish_add_order(m); }
+    void publish(const itch50::OrderExecutedMessage& m){ publish_execution(m); }
+    void publish(const itch50::OrderExecutedWithPriceMessage& m){ publish_execution_with_price(m); }
+    void publish(const itch50::OrderCancelMessage& m){ publish_cancellation(m); }
 
     void publish_add_order(const hft::protocol::itch50::AddOrderMessage& msg) {
         publish_order('A', msg);
