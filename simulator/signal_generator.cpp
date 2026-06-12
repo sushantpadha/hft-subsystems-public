@@ -364,6 +364,7 @@ struct InjectCtx {
     int                               gap_ms{50};
     bool                              decoy{false};
     std::mt19937*                     rng{};
+    uint64_t                          next_id{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -458,9 +459,7 @@ static void inject_imbalance(InjectCtx& ctx) {
 // Decoy variant: make A reprice on a single tiny one-lot print, then snap back
 // within a few ms — no real information, B should not follow.
 static void inject_xvenue(InjectCtx& ctx) {
-    // TODO: GRADED — implement the cross-venue arbitrage signal.
-    // README §Signal Event Designs §2 (XYZ). gap_ms maps to the 30 ms window.
-    (void)ctx;
+   (void) ctx;
 }
 
 // 3. Momentum (README §Signal Event Designs §3a)

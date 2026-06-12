@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <atomic>
 #include <cstddef>
+#include<iostream>
 
 namespace exchange::publisher {
 
