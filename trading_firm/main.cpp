@@ -20,6 +20,8 @@
 //   trading_firm_node [--signal-port 12345] [--exec-port 12346]
 //                     [--exchange-ip 127.0.0.1] [--exchange-port 9001]
 //                     [--max-shares 1000] [--collar-bps 500] [--max-msgs 100]
+//                     [--firm-id 0]   per-firm token prefix (0..99), keeps
+//                                     order tokens unique across firms
 
 #include <arpa/inet.h>
 #include <csignal>
@@ -34,6 +36,7 @@
 
 #include "hft/endian.hpp"
 #include "hft/interfaces/venue.hpp"
+#include "hft/order_token.hpp"
 #include "hft/net/tcp.hpp"
 #include "hft/net/udp.hpp"
 #include "hft/protocol/ouch_codec.hpp"
@@ -71,14 +74,15 @@ struct TcpVenueClient : public hft::IVenueClient {
     trading::exec_listener::ExecutionReportRouter& exec_report_router_;
     int          fd_{-1};
     bool         connected_{false};
-    uint64_t     next_token_{100000};
+    uint8_t      firm_id_{0};  // per-firm token prefix, assigned at startup
     std::mutex   send_mu_;
     std::thread  recv_thread_;
 
 
     TcpVenueClient(trading::risk::RiskGateway& risk,
-                   const std::string& ip, int port, trading::exec_listener::ExecutionReportRouter& exec_report_router)
-        : risk_(risk), exec_report_router_(exec_report_router)
+                   const std::string& ip, int port, trading::exec_listener::ExecutionReportRouter& exec_report_router,
+                   uint8_t firm_id = 0)
+        : risk_(risk), exec_report_router_(exec_report_router), firm_id_(firm_id)
     {
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) { std::cerr << "[venue_client] socket() failed\n"; return; }
@@ -112,12 +116,10 @@ struct TcpVenueClient : public hft::IVenueClient {
 
         CancelOrderMessage msg{};
 
-        // Build 14-char token from child_id (format into a larger scratch buffer
-        // then copy, because the %llu format can be wider than 14 chars).
-        char token_buf[24];
-        std::snprintf(token_buf, sizeof(token_buf), "%014llu",
-                      static_cast<unsigned long long>(order.cancel_order));
-        std::memcpy(msg.user_order_token, token_buf, 14);
+        // Firm-prefixed token from the order id; must match the token used when
+        // the order was originally sent so the exchange can find the resting order.
+        const hft::OrderToken token = hft::make_order_token(firm_id_, order.cancel_order);
+        std::memcpy(msg.user_order_token, token.data(), token.size());
         msg.message_type ='X';
         msg.shares = swap32( order.shares);
         std::array<std::byte, sizeof(msg)> buf{};
@@ -136,14 +138,11 @@ struct TcpVenueClient : public hft::IVenueClient {
             return {hft::SendStatus::Disconnected};
 
         EnterOrderMessage msg{};
-       
 
-        // Build 14-char token from child_id (format into a larger scratch buffer
-        // then copy, because the %llu format can be wider than 14 chars).
-        char token_buf[24];
-        std::snprintf(token_buf, sizeof(token_buf), "%014llu",
-                      static_cast<unsigned long long>(order.child_id));
-        std::memcpy(msg.user_order_token, token_buf, 14);
+        // Firm-prefixed token from child_id: the per-firm prefix keeps tokens
+        // globally unique across firms sharing the exchange's order map.
+        const hft::OrderToken token = hft::make_order_token(firm_id_, order.child_id);
+        std::memcpy(msg.user_order_token, token.data(), token.size());
         msg.message_type='O';
         msg.buy_sell_indicator = (order.side == hft::Side::Buy) ? 'B' : 'S';
         msg.shares             = swap32(order.quantity); //! Quantity is now uint32_t directly
@@ -242,6 +241,7 @@ int main(int argc, char** argv) {
     uint32_t    max_shares     = 1000;
     int64_t     collar_bps     = 500;
     uint64_t    max_msgs       = 100;
+    uint8_t     firm_id        = 0;     // per-firm token prefix (0..99)
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -251,22 +251,24 @@ int main(int argc, char** argv) {
         else if (a == "--max-shares"    && i+1 < argc) max_shares    = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (a == "--collar-bps"    && i+1 < argc) collar_bps    = std::stoll(argv[++i]);
         else if (a == "--max-msgs"      && i+1 < argc) max_msgs      = std::stoull(argv[++i]);
+        else if (a == "--firm-id"       && i+1 < argc) firm_id       = static_cast<uint8_t>(std::stoul(argv[++i]) % 100);
     }
 
     std::cout << "[trading_firm_node] ITCH UDP listen :" << signal_port << "\n"
               << "[trading_firm_node] OUCH TCP -> "
-              << exchange_ip << ":" << exchange_port << "\n";
+              << exchange_ip << ":" << exchange_port << "\n"
+              << "[trading_firm_node] firm id        : " << static_cast<int>(firm_id) << "\n";
     hft::FixedVector<hft::VenueDetails, 8> venue_clients;
-   
+
     // --- wire subsystems ---
     trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
     trading::exec_listener::ExecutionReportRouter exec_report_router;
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
+    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router, firm_id};
     std::string venue_name{"TCP"};
     hft::FixedVector<hft::VenueDetails, 8> venue_details;
     venue_details.push_back({hft::VenueId{0}, venue_name.c_str(), exchange_ip.c_str(), static_cast<uint16_t>(exchange_port), &venue});
 
-    trading::sor::SmartOrderRouter sor{venue_details};
+    trading::sor::SmartOrderRouter sor{venue_details, firm_id};
     trading::strategy::StrategyEngine        strategy{sor};
     trading::strategy::MomentumStrategy      momentum{strategy.ctx()};
     trading::strategy::MeanReversionStrategy mean_rev{strategy.ctx()};

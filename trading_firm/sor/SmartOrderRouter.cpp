@@ -1,5 +1,6 @@
 #include "SmartOrderRouter.hpp"
 #include "hft/endian.hpp"
+#include "hft/order_token.hpp"
 namespace trading::sor {
 
 void SmartOrderRouter::route_order(
@@ -28,10 +29,8 @@ void SmartOrderRouter::route_order(
     }
     if (!sent) return;
     out_child_orders.push_back(child_order);
-    char token_buf[24];
-    std::snprintf(token_buf, sizeof(token_buf), "%014llu",
-    static_cast<unsigned long long>(child_order.child_id));
-    reference_to_price[std::string(token_buf)] = child_order.price;
+    const hft::OrderToken token = hft::make_order_token(firm_id_, child_order.child_id);
+    reference_to_price[std::string(token.data(), token.size())] = child_order.price;
 
 }
 
@@ -68,7 +67,7 @@ void SmartOrderRouter::on_order_accepted(const hft::protocol::ouch42::OrderAccep
    void SmartOrderRouter::on_order_executed(const hft::protocol::ouch42::OrderExecutedMessage& msg)
 {
      total_fills_.fetch_add(hft::common::swap32(msg.executed_shares), std::memory_order_relaxed);
-     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token)];
+     uint32_t actual_price = reference_to_price[std::string(msg.user_order_token, 14)];
      total_slip_.fetch_add((int)actual_price-(int)hft::common::swap32(msg.executed_price));
 
 }
