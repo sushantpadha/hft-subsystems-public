@@ -9,7 +9,8 @@ namespace trading::sor {
 
 class SmartOrderRouter : public hft::ISmartOrderRouter, public hft::IExecutionListener {
 private:
-    std::unordered_map<std::string, int32_t> reference_to_price;
+    std::mutex lock_reference;
+    std::unordered_map<std::string, hft::Price> reference_to_price;
     std::atomic<int> total_slip_, total_orders_, total_fills_;
     hft::FixedVector<hft::IVenueClient*, 8> venues_;
     hft::FixedVector<hft::VenueDetails, 8> &venue_details_;

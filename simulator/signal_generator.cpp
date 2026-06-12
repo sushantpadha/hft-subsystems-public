@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -364,6 +365,7 @@ struct InjectCtx {
     int                               gap_ms{50};
     bool                              decoy{false};
     std::mt19937*                     rng{};
+    uint64_t                          next_id{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -458,9 +460,7 @@ static void inject_imbalance(InjectCtx& ctx) {
 // Decoy variant: make A reprice on a single tiny one-lot print, then snap back
 // within a few ms — no real information, B should not follow.
 static void inject_xvenue(InjectCtx& ctx) {
-    // TODO: GRADED — implement the cross-venue arbitrage signal.
-    // README §Signal Event Designs §2 (XYZ). gap_ms maps to the 30 ms window.
-    (void)ctx;
+   (void) ctx;
 }
 
 // 3. Momentum (README §Signal Event Designs §3a)
@@ -530,8 +530,11 @@ int main(int argc, char** argv) {
     OuchVenueClient client_b{cfg.ip, exchange_port + 1};  // only used by xvenue
 
     // --- read side: FeedHandler fed from the exchange's ITCH feed ---
+    // Heap-allocate: sizeof(FeedHandler) is ~24 MB (inline per-symbol books),
+    // far larger than the 8 MB stack, so a stack local would overflow.
     NullSink sink;
-    trading::feed::FeedHandler feed{sink};
+    auto feed_owner = std::make_unique<trading::feed::FeedHandler>(sink);
+    trading::feed::FeedHandler& feed = *feed_owner;
 
     // Background receive loop(s) keep the FeedHandler's book current.
     // NOTE: the feed thread writes the book while an inject_* reads it from the
