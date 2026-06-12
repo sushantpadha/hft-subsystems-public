@@ -26,13 +26,13 @@ private:
     const size_t symbols = 2048;
     const size_t mask = 2047;
     static constexpr size_t N = 256;
-    std::vector<uint64_t> keys_{symbols};
+    std::vector<uint64_t> keys_ = std::vector<uint64_t>(2048);
 
     struct alignas(64) PaddedMutex { std::mutex m; };
-    std::vector<PaddedMutex> book_locks_{symbols};
+    std::vector<PaddedMutex> book_locks_ = std::vector<PaddedMutex>(2048);
     std::mutex token_mtx_;
 
-    std::vector<hft::OrderBook<N>> books_{symbols};
+    std::vector<hft::OrderBook<N>> books_ = std::vector<hft::OrderBook<N>>(2048);
     std::atomic<uint64_t> next_match_id_{1000000};
     std::atomic<uint64_t> next_order_ref_{500000};
 
@@ -49,7 +49,6 @@ private:
                   hft::Price P,
                   hft:: Quantity Q,
                   const char* token,
-                  size_t book_idx,
                   hft::OrderBook<N>& book,
                   MatchResult& out_result);
 
