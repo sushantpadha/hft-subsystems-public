@@ -32,7 +32,8 @@ struct Fill {
     hft::LiquidityRole role;
     uint64_t match_id;
     bool at_display_price;  
-    hft::Timestamp timestamp; 
+    hft::Timestamp timestamp;
+    hft::ConnId conn_id; 
 };
 
 struct Cancel {
@@ -71,11 +72,15 @@ public:
     
     virtual void process_order(
         const protocol::ouch42::EnterOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) = 0;
 
     virtual void process_cancel_order(
         const protocol::ouch42::CancelOrderMessage& order,
+        hft::ConnId conn_id,
+        hft::SeqNo seq,
         MatchResult& out_result
     ) = 0;
 };
