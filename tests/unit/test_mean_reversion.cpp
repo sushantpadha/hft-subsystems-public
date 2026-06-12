@@ -33,8 +33,6 @@ struct MockVenueState : public hft::IVenueState {
                              hft::OrderId, hft::Price, hft::Quantity) override { return false; }
     hft::ExecutionFill execute_order(hft::OrderId, hft::Quantity) override { return {}; }
     bool           cancel_order(hft::OrderId) override { return false; }
-    bool           replace_order(hft::OrderId, hft::OrderId,
-                                 hft::Price, hft::Quantity) override { return false; }
     void           set_stale(bool) override {}
 };
 

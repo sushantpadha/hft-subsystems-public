@@ -40,7 +40,6 @@ struct MockVenue : public hft::IVenueState {
     bool add_order(const hft::Symbol&, hft::Side, hft::OrderId, hft::Price, hft::Quantity) override { return true; }
     hft::ExecutionFill execute_order(hft::OrderId, hft::Quantity) override { return {}; }
     bool cancel_order(hft::OrderId) override { return true; }
-    bool replace_order(hft::OrderId, hft::OrderId, hft::Price, hft::Quantity) override { return true; }
     void set_stale(bool) override {}
 };
 
