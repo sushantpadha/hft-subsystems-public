@@ -543,14 +543,15 @@ static void inject_momentum(InjectCtx& ctx) {
 // follow-on flow — the correct action is to SELL, not buy.
 static void inject_mean_reversion(InjectCtx& ctx) {
     const hft::Symbol sym = to_symbol(ctx.sym);
-    constexpr double  BID_TOP = 100.01;
-    constexpr double  ASK_TOP = 100.02;
-    constexpr double  TICK    = 0.01;
-    constexpr int     DEPTH   = 3; 
-    constexpr uint32_t QTY    = 3;
+    constexpr double  BID_TOP   = 100.01;
+    constexpr double  ASK_TOP   = 100.02;
+    constexpr double  TICK      = 0.01;
+    constexpr int     BID_DEPTH = 3;
+    constexpr int     ASK_DEPTH = 10;
+    constexpr uint32_t QTY     = 3;
 
     // (a)
-    seed_baseline(*ctx.client_a, ctx.sym, BID_TOP, ASK_TOP, TICK, DEPTH, QTY, ctx.venue_a);
+    seed_baseline(*ctx.client_a, ctx.sym, BID_TOP, ASK_TOP, TICK, ASK_DEPTH, QTY, ctx.venue_a);
 
     for (int i = 0; i < 200; ++i) {
         bool ready = false;
@@ -569,10 +570,10 @@ static void inject_mean_reversion(InjectCtx& ctx) {
         std::lock_guard<std::mutex> lk(*ctx.book_mtx);
         const hft::IVenueState* st = ctx.feed->get_venue_state(ctx.venue_a);
         if (!st) {
-            std::cerr << "[mean_reversion] no venue state — is the exchange running?\n";
+            std::cerr << "[mean_reversion] no venue state, is the exchange running?\n";
             return;
         }
-        for (int lvl = 0; lvl < DEPTH + 5; ++lvl) {
+        for (int lvl = 0; lvl < ASK_DEPTH + 5; ++lvl) {
             hft::DepthEntry e = st->depth_at(sym, hft::Side::Sell, lvl);
             if (e.price == 0 && e.qty == 0) break;
             if (lvl == 0) best_ask = e.price;
@@ -593,7 +594,7 @@ static void inject_mean_reversion(InjectCtx& ctx) {
 
     if (!ctx.decoy) {
         // (d)
-        for (int i = 0; i < DEPTH; ++i)
+        for (int i = 0; i < BID_DEPTH; ++i)
             ctx.client_a->add_order('S', ASK_TOP + i * TICK, QTY * 3, ctx.sym);
     }
 }
