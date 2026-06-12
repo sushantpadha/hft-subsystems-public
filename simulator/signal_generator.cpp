@@ -464,19 +464,16 @@ static void inject_xvenue(InjectCtx& ctx) {
     const hft::IVenueState* st_b = ctx.feed->get_venue_state(ctx.venue_b);
     
     if (!st_a || !st_b) {
-        std::cerr << "[xvenue] get_venue_state() is null on one or both venues — "
-                     "Group 1 has not yet implemented depth reads; cannot size the signal.\n";
+        std::cerr << "[xvenue] get_venue_state() is null on one or both venues — \n"<< "Group 1 has not yet implemented depth reads; cannot size the signal.\n";
         return;
     }
 
     const hft::Price best_ask_a = st_a->bbo(sym).ask_price;
     const hft::Quantity ask_vol_a = st_a->depth_at(sym, hft::Side::Sell, 0).qty;
 
-    // -----------------------------------------------------------------------
-    // DECOY VARIANT
-    // -----------------------------------------------------------------------
+   
     if (ctx.decoy) {
-        // 1. Send a tiny 1-lot print to Venue A
+       
         hft::ChildOrder tiny_sweep{};
         tiny_sweep.symbol   = sym;
         tiny_sweep.side     = hft::Side::Buy;
@@ -486,7 +483,7 @@ static void inject_xvenue(InjectCtx& ctx) {
         tiny_sweep.venue_id = ctx.venue_a;
         ctx.client_a->send_order(tiny_sweep);
 
-        // 2. Flash a new bid to temporarily reprice A
+       
         hft::ChildOrder flash_bid{};
         flash_bid.symbol   = sym;
         flash_bid.side     = hft::Side::Buy;
@@ -496,31 +493,29 @@ static void inject_xvenue(InjectCtx& ctx) {
         flash_bid.venue_id = ctx.venue_a;
         std::string token = ctx.client_a->send_order(flash_bid);
 
-        // 3. Wait a few milliseconds, then snap back (cancel) before B can follow
+        
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         ctx.client_a->cancel(token);
         return;
     }
 
-    // -----------------------------------------------------------------------
-    // STANDARD SIGNAL (Real Information)
-    // -----------------------------------------------------------------------
-    
-    // Calculate shares needed to sweep the first two ask levels on Venue A
-    hft::Quantity sweep_qty_a = ask_vol_a + st_a->depth_at(sym, hft::Side::Sell, 1).qty;
-    if (sweep_qty_a == 0) sweep_qty_a = 10; // Fallback if book is empty
 
-    // 1. Reprice Venue A up immediately (aggressive buy)
+    
+  
+    hft::Quantity sweep_qty_a = ask_vol_a + st_a->depth_at(sym, hft::Side::Sell, 1).qty;
+    if (sweep_qty_a == 0) sweep_qty_a = 10; 
+
+  
     hft::ChildOrder sweep_a{};
     sweep_a.symbol   = sym;
     sweep_a.side     = hft::Side::Buy;
-    sweep_a.price    = best_ask_a + 300; // Aggressive price to cross the spread
+    sweep_a.price    = best_ask_a + 300; 
     sweep_a.quantity = sweep_qty_a;
     sweep_a.tif      = hft::TimeInForce::Ioc;
     sweep_a.venue_id = ctx.venue_a;
     ctx.client_a->send_order(sweep_a);
 
-    // 2. Add new quotes on Venue A to solidify the new higher BBO
+
     const hft::Price new_bid_price = best_ask_a + 100;
     hft::ChildOrder new_bid_a{};
     new_bid_a.symbol   = sym;
@@ -531,10 +526,8 @@ static void inject_xvenue(InjectCtx& ctx) {
     new_bid_a.venue_id = ctx.venue_a;
     ctx.client_a->send_order(new_bid_a);
 
-    // 3. Wait gap_ms. During this window, A.bid > B.ask (The Arbitrage Dislocation)
+   
     std::this_thread::sleep_for(std::chrono::milliseconds(ctx.gap_ms));
-
-    // 4. Reprice Venue B to match A (Closing the dislocation)
     const hft::Price best_ask_b = st_b->bbo(sym).ask_price;
     hft::Quantity sweep_qty_b = st_b->depth_at(sym, hft::Side::Sell, 0).qty + 
                                 st_b->depth_at(sym, hft::Side::Sell, 1).qty;
@@ -552,7 +545,7 @@ static void inject_xvenue(InjectCtx& ctx) {
     hft::ChildOrder new_bid_b{};
     new_bid_b.symbol   = sym;
     new_bid_b.side     = hft::Side::Buy;
-    new_bid_b.price    = new_bid_price; // Match Venue A's bid
+    new_bid_b.price    = new_bid_price; 
     new_bid_b.quantity = sweep_qty_b;
     new_bid_b.tif      = hft::TimeInForce::Day;
     new_bid_b.venue_id = ctx.venue_b;
