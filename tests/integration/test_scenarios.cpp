@@ -46,8 +46,8 @@ TEST(Scenario001, BasicMarketDataToBbo) {
     const size_t n = frame('A', body, /*seq=*/1, datagram);
 
     // Deliver to FeedHandler.
-    trading::feed::FeedHandler handler(sink);
-    handler.handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
+    auto handler = std::make_unique<trading::feed::FeedHandler>(sink);
+    handler->handle_packet(reinterpret_cast<const char*>(datagram.data()), n, hft::VenueId{1});
 
     ASSERT_TRUE(sink.received)
         << "FeedHandler did not call sink.on_bbo_update — implement handle_packet, "

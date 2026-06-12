@@ -292,6 +292,10 @@ void MatchingEngine::process_order(
         out_result.accepted->minimum_quantity = hft::common::swap32(order.minimum_quantity);
         out_result.accepted->is_displayed = (order.display == 'Y');
     }
+
+    if(out_result.accepted) {
+        std::memcpy(out_result.accepted->symbol.data(), order.stock, 8);
+    }
 }
 
 void MatchingEngine::process_cancel_order(const hft::protocol::ouch42::CancelOrderMessage& order, 

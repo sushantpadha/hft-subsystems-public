@@ -30,6 +30,7 @@ public:
     }
 
     // callers must not query an empty buffer; check full() to skip warm-up
+    T sum() const { return sum_; }
     T avg() const { return sum_ / static_cast<T>(fill_count_); }
     T avg_sq() const { return sum_sq_ / static_cast<T>(fill_count_); }
     T stddev() const {

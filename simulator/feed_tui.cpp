@@ -219,6 +219,22 @@ private:
         if (o.qty == 0) orders_.erase(it);
     }
 
+    void apply(const itch::OrderReplaceMessage &m)
+    {
+        const uint64_t orig_ref = swap64(m.original_order_reference_number);
+        const uint64_t new_ref = swap64(m.new_order_reference_number);
+        auto it = orders_.find(orig_ref);
+        if (it == orders_.end())
+            return;
+        RestingOrder o = it->second;
+        orders_.erase(it);
+        o.qty = swap32(m.shares);
+        o.price = swap32(m.price);
+        orders_[new_ref] = o;
+        if (sym_str(o.stock) == focus_)
+            note({'U', o.side, o.price, o.qty, {}, 0});
+    }
+
     void apply(const itch::OrderCancelMessage& m) {
         const uint64_t ref = swap64(m.order_reference_number);
         auto it = orders_.find(ref);
