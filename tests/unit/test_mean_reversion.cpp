@@ -52,6 +52,7 @@ struct RecordingSor : public hft::ISmartOrderRouter {
         c.venue_id  = p.venue_id;
         out.push_back(c);
     }
+    void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
 };
 
 // Builds a BookUpdate with recv_ns stamped now (required for isFresh).

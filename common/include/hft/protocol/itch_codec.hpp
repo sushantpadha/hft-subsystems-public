@@ -15,6 +15,7 @@
 #include "hft/itch_50.hpp"
 #include "hft/result.hpp"
 #include "hft/endian.hpp"
+#include "hft/types.hpp"
 
 namespace hft::protocol::itch50 {
 
@@ -96,14 +97,13 @@ inline Result<OrderCancelMessage> decode_cancel(std::span<const std::byte> body)
     return msg;
 }
 
-// ! sorry claude
-// inline Result<OrderReplaceMessage> decode_replace(std::span<const std::byte> body) {
-//     if (body.size() < sizeof(OrderReplaceMessage))
-//         return Error{"OrderReplaceMessage body too short"};
-//     OrderReplaceMessage msg{};
-//     std::memcpy(&msg, body.data(), sizeof(msg));
-//     return msg;
-// }
+inline Result<OrderReplaceMessage> decode_replace(std::span<const std::byte> body) {
+    if (body.size() < sizeof(OrderReplaceMessage))
+        return Error{"OrderReplaceMessage body too short"};
+    OrderReplaceMessage msg{};
+    std::memcpy(&msg, body.data(), sizeof(msg));
+    return msg;
+}
 
 // ── per-type encode (struct → body bytes) ────────────────────────────────────
 template <typename T>
@@ -156,15 +156,22 @@ inline Result<AnyItchMessage> decode_message(const FrameView& frame) {
             if (!r.ok()) return r.error();
             return AnyItchMessage{r.value()};
         }
-        // ! sorry claude
-        // case 'U': {
-        //     auto r = decode_replace(frame.body);
-        //     if (!r.ok()) return r.error();
-        //     return AnyItchMessage{r.value()};
-        // }
+        case 'U': {
+            auto r = decode_replace(frame.body);
+            if (!r.ok()) return r.error();
+            return AnyItchMessage{r.value()};
+        }
         default:
             return Error{"unknown ITCH message_type"};
     }
+}
+
+constexpr char to_char(hft::Side s) noexcept {
+    switch (s) {
+        case hft::Side::Buy:  return 'B';
+        case hft::Side::Sell: return 'S';
+    }
+    return '?';
 }
 
 }  // namespace hft::protocol::itch50

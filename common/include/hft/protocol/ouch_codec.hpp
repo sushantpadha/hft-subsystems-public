@@ -14,6 +14,7 @@
 #include <variant>
 #include "hft/ouch_42.hpp"
 #include "hft/result.hpp"
+#include "hft/types.hpp"
 
 namespace hft::protocol::ouch42 {
 
@@ -29,6 +30,15 @@ inline Result<EnterOrderMessage> decode_enter_order(std::span<const std::byte> b
     return msg;
 }
 
+inline Result<CancelOrderMessage> decode_cancel_order(std::span<const std::byte> body) {
+    if (body.size() < sizeof(CancelOrderMessage) - 1)  // -1: message_type already consumed
+        return Error{"CancelOrderMessage body too short"};
+    CancelOrderMessage msg{};
+    msg.message_type = 'X';
+    std::memcpy(reinterpret_cast<char*>(&msg) + 1, body.data(), sizeof(msg) - 1);
+    return msg;
+}
+
 inline Result<OrderAcceptedMessage> decode_accepted(std::span<const std::byte> body) {
     if (body.size() < sizeof(OrderAcceptedMessage) - 1)
         return Error{"OrderAcceptedMessage body too short"};
@@ -39,8 +49,7 @@ inline Result<OrderAcceptedMessage> decode_accepted(std::span<const std::byte> b
 }
 
 inline Result<OrderExecutedMessage> decode_executed(std::span<const std::byte> body) {
-    if (body.size() < sizeof(OrderExecutedMessage) - 1)
-        return Error{"OrderExecutedMessage body too short"};
+    if (body.size() < sizeof(OrderExecutedMessage) - 1) return Error{"OrderExecutedMessage body too short"};
     OrderExecutedMessage msg{};
     msg.message_type = 'E';
     std::memcpy(reinterpret_cast<char*>(&msg) + 1, body.data(), sizeof(msg) - 1);
@@ -72,6 +81,19 @@ inline size_t encode_enter_order(const EnterOrderMessage& msg, std::span<std::by
     std::memcpy(out.data(), &msg, sizeof(msg));
     return sizeof(msg);
 }
+
+inline size_t encode_cancel_order(const CancelOrderMessage& msg, std::span<std::byte> out){
+    if (out.size() < sizeof(msg)) return 0;
+    std::memcpy(out.data(), &msg, sizeof(msg));
+    return sizeof(msg);
+}
+
+inline size_t encode_replace_order(const ReplaceOrderMessage& msg, std::span<std::byte> out) {
+    if (out.size() < sizeof(msg)) return 0;
+    std::memcpy(out.data(), &msg, sizeof(msg));
+    return sizeof(msg);
+}
+
 
 inline size_t encode_accepted(const OrderAcceptedMessage& msg, std::span<std::byte> out) {
     if (out.size() < sizeof(msg)) return 0;
@@ -121,6 +143,49 @@ inline Result<AnyOuchMessage> decode_message(std::span<const std::byte> wire) {
         case 'J': { auto r = decode_rejected(body);    if (!r.ok()) return r.error(); return AnyOuchMessage{r.value()}; }
         default: return Error{"unknown OUCH message_type"};
     }
+}
+
+constexpr char to_char(hft::Side s) noexcept {
+    switch (s) {
+        case hft::Side::Buy:  return 'B';
+        case hft::Side::Sell: return 'S';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::CancelReason r) noexcept {
+    switch (r) {
+        case hft::CancelReason::UserRequest: return 'U';
+        case hft::CancelReason::IocExpiry:   return 'I';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::RejectReason r) noexcept {
+    switch (r) {
+        case hft::RejectReason::BadPrice:     return 'B';
+        case hft::RejectReason::SizeLimit:    return 'S';
+        case hft::RejectReason::MarketClosed: return 'C';
+        case hft::RejectReason::UnknownOrder: return 'N';
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::LiquidityRole l) noexcept {
+    switch (l) {
+        case hft::LiquidityRole::Maker: return 'A';  
+        case hft::LiquidityRole::Taker: return 'R'; 
+    }
+    return '?';
+}
+
+constexpr char to_char(hft::Capacity c) noexcept {
+    switch (c) {
+        case hft::Capacity::Agency: return 'A';  
+        case hft::Capacity::Principal: return 'P';
+        case hft::Capacity::Other: return 'O'; 
+    }
+    return '?';
 }
 
 }  // namespace hft::protocol::ouch42

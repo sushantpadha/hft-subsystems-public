@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hft/interfaces/execution_listener.hpp"
+#include <functional>
 #include <vector>
 
 

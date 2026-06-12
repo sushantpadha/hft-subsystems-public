@@ -20,6 +20,7 @@ struct RecordingSor : public hft::ISmartOrderRouter {
                      hft::FixedVector<hft::ChildOrder, 16>& /*out*/) override {
         routed.push_back(parent);
     }
+    void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
 };
 
 // Mock venue with MUTABLE per-level depth — SEContext::imbalance reads depth_qty,

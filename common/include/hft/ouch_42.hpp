@@ -30,7 +30,6 @@ namespace hft::protocol::ouch42 {
         char user_order_token[14];  // Match token of original order
         uint32_t shares;            // Quantity to cancel, 0 = cancel entire remaining quantity
     };
-
     // Replace Order ('U')
     struct ReplaceOrderMessage {
         char message_type;          // 'U'

@@ -26,4 +26,5 @@ void StrategyEngine::on_order_rejected(const hft::protocol::ouch42::OrderRejecte
     for (auto* l : exec_listeners_) l->on_order_rejected(msg);
 }
 
+
 }  // namespace trading::strategy

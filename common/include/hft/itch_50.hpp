@@ -105,7 +105,6 @@ namespace hft::protocol::itch50 {
         uint32_t shares;
         uint32_t price;
     };
-
 #pragma pack(pop)
 
 }
