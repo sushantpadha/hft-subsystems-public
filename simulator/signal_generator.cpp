@@ -642,7 +642,8 @@ int main(int argc, char** argv) {
 
     // --- read side: FeedHandler fed from the exchange's ITCH feed ---
     NullSink sink;
-    trading::feed::FeedHandler feed{sink};
+    // trading::feed::FeedHandler feed{sink};
+    auto feed = std::make_unique<trading::feed::FeedHandler>(sink);
 
     // Background receive loop(s) keep the FeedHandler's book current.
     // NOTE: the feed thread writes the book while an inject_* reads it from the
@@ -663,7 +664,7 @@ int main(int argc, char** argv) {
             auto r = rx.recv(buf);
             if (!r.ok()) continue;  // timeout / transient
             std::lock_guard<std::mutex> lk(book_mtx);
-            feed.handle_packet(reinterpret_cast<const char*>(buf.data()), r.value(), vid);
+            feed->handle_packet(reinterpret_cast<const char*>(buf.data()), r.value(), vid);
         }
     };
 
@@ -680,7 +681,7 @@ int main(int argc, char** argv) {
     InjectCtx ctx{};
     ctx.client_a = &client_a;
     ctx.client_b = &client_b;
-    ctx.feed     = &feed;
+    ctx.feed     = feed.get();
     ctx.book_mtx = &book_mtx;
     ctx.venue_a  = hft::VenueId{1};
     ctx.venue_b  = hft::VenueId{2};
