@@ -19,3 +19,6 @@ Thumbs.db
 
 .cache
 *.exe
+
+# Local scratch simulator tooling
+stub_simulator/

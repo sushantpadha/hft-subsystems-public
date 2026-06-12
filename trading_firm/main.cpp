@@ -29,8 +29,9 @@
 #include <mutex>
 #include <string>
 #include <sys/socket.h>
-#include <thread>
 #include <unistd.h>
+#include <memory>
+#include <vector>
 
 #include "hft/endian.hpp"
 #include "hft/interfaces/venue.hpp"
@@ -39,6 +40,7 @@
 #include "hft/protocol/ouch_codec.hpp"
 
 #include "execution_report_router/ExecutionReportRouter.hpp"
+#include "feed_handler/FeedEventLoop.hpp"
 #include "feed_handler/FeedHandler.hpp"
 #include "risk_gateway/RiskFeedTap.hpp"
 #include "risk_gateway/RiskGateway.hpp"
@@ -53,7 +55,12 @@ using namespace hft::common;
 using namespace hft::protocol::ouch42;
 
 static volatile std::sig_atomic_t g_stop = 0;
-static void on_signal(int) { g_stop = 1; }
+// Set when the FeedEventLoop is running so SIGINT/SIGTERM can break epoll_wait.
+static trading::feed::FeedEventLoop* g_loop = nullptr;
+static void on_signal(int) {
+    g_stop = 1;
+    if (g_loop) g_loop->stop();
+}
 
 // ---------------------------------------------------------------------------
 // Node-plumbing only — not graded, AI-allowed.
@@ -73,7 +80,6 @@ struct TcpVenueClient : public hft::IVenueClient {
     bool         connected_{false};
     uint64_t     next_token_{100000};
     std::mutex   send_mu_;
-    std::thread  recv_thread_;
 
 
     TcpVenueClient(trading::risk::RiskGateway& risk,
@@ -98,14 +104,15 @@ struct TcpVenueClient : public hft::IVenueClient {
 
         connected_ = true;
         std::cout << "[venue_client] Connected to exchange " << ip << ":" << port << "\n";
-
-        recv_thread_ = std::thread([this] { recv_loop(); });
+        // No recv thread: FeedEventLoop calls poll_once() when fd_ is readable.
     }
 
     ~TcpVenueClient() {
         if (fd_ >= 0) ::close(fd_);
-        if (recv_thread_.joinable()) recv_thread_.join();
     }
+
+    int  fd()        const { return fd_; }
+    bool connected() const { return connected_; }
     hft::SendResult send(const hft::CancelOrder& order) override{
           if (!connected_)
             return {hft::SendStatus::Disconnected};
@@ -128,6 +135,9 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent cancel: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " shares=" << swap32(msg.shares) << "\n";
         return {hft::SendStatus::Sent};
     }
 
@@ -172,59 +182,70 @@ struct TcpVenueClient : public hft::IVenueClient {
             std::cerr << "[venue_client] write_all failed\n";
             return {hft::SendStatus::Disconnected};
         }
+        std::cout << "[venue_client] Sent order: token="
+                  << std::string_view(msg.user_order_token, 14)
+                  << " side=" << msg.buy_sell_indicator
+                  << " qty=" << swap32(msg.shares)
+                  << " price=" << swap32(msg.price) / 10000.0
+                  << "\n";
         return {hft::SendStatus::Sent};
     }
 
 
 
-private:
-    void recv_loop() {
+    // Read and dispatch one OUCH exec report (epoll re-fires if more queued).
+    void poll_once() {
         std::array<std::byte, 1> type_buf{};
-        while (!g_stop) {
-            if (!hft::net::read_exact(fd_, type_buf)) break;
-            const char type = static_cast<char>(type_buf[0]);
+        if (!hft::net::read_exact(fd_, type_buf)) return;
+        const char type = static_cast<char>(type_buf[0]);
 
-            if (type == 'A') {
-                std::array<std::byte, sizeof(OrderAcceptedMessage)-1> body{};
-                if (!hft::net::read_exact(fd_, body)) break;
-                auto r = decode_accepted(body);
-                if (r.ok()) exec_report_router_.on_order_accepted(r.value());
+        if (type == 'A') {
+            std::array<std::byte, sizeof(OrderAcceptedMessage)-1> body{};
+            if (!hft::net::read_exact(fd_, body)) return;
+            auto r = decode_accepted(body);
+            if (r.ok()) exec_report_router_.on_order_accepted(r.value());
 
-            } else if (type == 'E') {
-                std::array<std::byte, sizeof(OrderExecutedMessage)-1> body{};
-                if (!hft::net::read_exact(fd_, body)) break;
-                auto r = hft::protocol::ouch42::decode_executed(body);
-                if (r.ok()) {
-                    std::cout << "[venue_client] Executed: token="
-                              << std::string_view(r.value().user_order_token, 14)
-                              << "  shares=" << swap32(r.value().executed_shares)
-                              << "  price="  << swap32(r.value().executed_price) / 10000.0
-                              << "\n";
-                    exec_report_router_.on_order_executed(r.value());
-                }
+        } else if (type == 'E') {
+            std::array<std::byte, sizeof(OrderExecutedMessage)-1> body{};
+            if (!hft::net::read_exact(fd_, body)) return;
+            auto r = hft::protocol::ouch42::decode_executed(body);
+            if (r.ok()) {
+                std::cout << "[venue_client] Executed: token="
+                          << std::string_view(r.value().user_order_token, 14)
+                          << "  shares=" << swap32(r.value().executed_shares)
+                          << "  price="  << swap32(r.value().executed_price) / 10000.0
+                          << "\n";
+                exec_report_router_.on_order_executed(r.value());
+            }
 
-            } else if (type == 'C') {
-                std::array<std::byte, sizeof(OrderCancelledMessage)-1> body{};
-                if (!hft::net::read_exact(fd_, body)) break;
-                auto r = hft::protocol::ouch42::decode_cancelled(body);
-                if (r.ok()) {
-                    std::cout << "[venue_client] Cancelled: token="
-                              << std::string_view(r.value().user_order_token, 14) << "\n";
-                    exec_report_router_.on_order_cancelled(r.value());
-                }
+        } else if (type == 'C') {
+            std::array<std::byte, sizeof(OrderCancelledMessage)-1> body{};
+            if (!hft::net::read_exact(fd_, body)) return;
+            auto r = hft::protocol::ouch42::decode_cancelled(body);
+            if (r.ok()) {
+                std::cout << "[venue_client] Cancelled: token="
+                          << std::string_view(r.value().user_order_token, 14) << "\n";
+                exec_report_router_.on_order_cancelled(r.value());
+            }
 
-            } else if (type == 'J') {
-                std::array<std::byte, sizeof(OrderRejectedMessage)-1> body{};
-                if (!hft::net::read_exact(fd_, body)) break;
-                auto r = hft::protocol::ouch42::decode_rejected(body);
-                if (r.ok()) {
-                    std::cerr << "[venue_client] Rejected: reason="
-                              << r.value().reject_reason << "\n";
-                    exec_report_router_.on_order_rejected(r.value());
-                }
+        } else if (type == 'J') {
+            std::array<std::byte, sizeof(OrderRejectedMessage)-1> body{};
+            if (!hft::net::read_exact(fd_, body)) return;
+            auto r = hft::protocol::ouch42::decode_rejected(body);
+            if (r.ok()) {
+                std::cerr << "[venue_client] Rejected: reason="
+                          << r.value().reject_reason << "\n";
+                exec_report_router_.on_order_rejected(r.value());
             }
         }
     }
+};
+
+// A market-data venue: its ITCH feed port + OUCH exchange endpoint.
+struct VenueCfg {
+    uint16_t    feed_port{};
+    std::string ex_ip{"127.0.0.1"};
+    uint16_t    ex_port{};
 };
 
 // ---------------------------------------------------------------------------
@@ -243,6 +264,9 @@ int main(int argc, char** argv) {
     int64_t     collar_bps     = 500;
     uint64_t    max_msgs       = 100;
 
+    // Each --venue adds a venue (feed_port:ex_ip:ex_port); none => one default.
+    std::vector<VenueCfg> venue_cfgs;
+
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if      (a == "--exchange-ip"   && i+1 < argc) exchange_ip   = argv[++i];
@@ -251,22 +275,65 @@ int main(int argc, char** argv) {
         else if (a == "--max-shares"    && i+1 < argc) max_shares    = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (a == "--collar-bps"    && i+1 < argc) collar_bps    = std::stoll(argv[++i]);
         else if (a == "--max-msgs"      && i+1 < argc) max_msgs      = std::stoull(argv[++i]);
+        else if (a == "--venue"         && i+1 < argc) {
+            // format: feed_port:ex_ip:ex_port  (e.g. 12345:127.0.0.1:9001)
+            std::string s = argv[++i];
+            const auto c1 = s.find(':');
+            const auto c2 = s.rfind(':');
+            if (c1 == std::string::npos || c2 == c1) {
+                std::cerr << "[trading_firm_node] bad --venue (want feed_port:ex_ip:ex_port): "
+                          << s << "\n";
+                return 1;
+            }
+            venue_cfgs.push_back({static_cast<uint16_t>(std::stoul(s.substr(0, c1))),
+                                  s.substr(c1 + 1, c2 - c1 - 1),
+                                  static_cast<uint16_t>(std::stoul(s.substr(c2 + 1)))});
+        }
     }
 
-    std::cout << "[trading_firm_node] ITCH UDP listen :" << signal_port << "\n"
-              << "[trading_firm_node] OUCH TCP -> "
-              << exchange_ip << ":" << exchange_port << "\n";
-    hft::FixedVector<hft::VenueDetails, 8> venue_clients;
-   
-    // --- wire subsystems ---
-    trading::risk::RiskGateway risk{max_shares, collar_bps, max_msgs};
-    trading::exec_listener::ExecutionReportRouter exec_report_router;
-    TcpVenueClient             venue{risk, exchange_ip, exchange_port, exec_report_router};
-    std::string venue_name{"TCP"};
-    hft::FixedVector<hft::VenueDetails, 8> venue_details;
-    venue_details.push_back({hft::VenueId{0}, venue_name.c_str(), exchange_ip.c_str(), static_cast<uint16_t>(exchange_port), &venue});
+    if (venue_cfgs.empty())
+        venue_cfgs.push_back({static_cast<uint16_t>(signal_port), exchange_ip,
+                              static_cast<uint16_t>(exchange_port)});
+    if (venue_cfgs.size() > 8) {  // FixedVector / MAX_VENUES capacity
+        std::cerr << "[trading_firm_node] too many venues (max 8)\n";
+        return 1;
+    }
 
-    trading::sor::SmartOrderRouter sor{venue_details};
+    std::cout << "[trading_firm_node] " << venue_cfgs.size() << " venue(s):\n";
+    for (std::size_t i = 0; i < venue_cfgs.size(); ++i)
+        std::cout << "  venue " << i << ": ITCH UDP :" << venue_cfgs[i].feed_port
+                  << "  ->  OUCH TCP " << venue_cfgs[i].ex_ip << ':'
+                  << venue_cfgs[i].ex_port << "\n";
+
+    // --- shared firm-side subsystems ---
+    trading::exec_listener::ExecutionReportRouter exec_report_router;
+
+    // --- per-venue order clients + risk gateways (own collar per venue) ---
+    // Heap-allocate for stable addresses; VenueDetails.name/ip point into
+    // venue_names / venue_cfgs.
+    std::vector<std::unique_ptr<trading::risk::RiskGateway>> risks;
+    std::vector<trading::risk::RiskGateway*>                 risk_ptrs;  // by VenueId, for the tap
+    std::vector<std::unique_ptr<TcpVenueClient>>             clients;
+    std::vector<std::string>                                 venue_names;  // keep .name alive
+    hft::FixedVector<hft::VenueDetails, 8>                   venue_details;
+    risks.reserve(venue_cfgs.size());
+    risk_ptrs.reserve(venue_cfgs.size());
+    clients.reserve(venue_cfgs.size());
+    venue_names.reserve(venue_cfgs.size());
+    for (std::size_t i = 0; i < venue_cfgs.size(); ++i) {
+        const VenueCfg& vc = venue_cfgs[i];
+        venue_names.push_back("V" + std::to_string(i));
+        risks.push_back(std::make_unique<trading::risk::RiskGateway>(
+            max_shares, collar_bps, max_msgs));
+        risk_ptrs.push_back(risks[i].get());
+        clients.push_back(std::make_unique<TcpVenueClient>(
+            *risks[i], vc.ex_ip, vc.ex_port, exec_report_router));
+        venue_details.push_back({hft::VenueId{static_cast<uint8_t>(i)},
+                                 venue_names[i].c_str(), vc.ex_ip.c_str(),
+                                 vc.ex_port, clients[i].get()});
+    }
+
+    trading::sor::SmartOrderRouter           sor{venue_details};
     trading::strategy::StrategyEngine        strategy{sor};
     trading::strategy::MomentumStrategy      momentum{strategy.ctx()};
     trading::strategy::MeanReversionStrategy mean_rev{strategy.ctx()};
@@ -280,30 +347,45 @@ int main(int argc, char** argv) {
     strategy.add_exec_listener(&mean_rev);
     exec_report_router.add_listener(strategy);
 
-    trading::risk::RiskFeedTap tap{strategy, risk};
+    trading::risk::RiskFeedTap tap{
+        strategy, std::span<trading::risk::RiskGateway* const>{risk_ptrs}};
     auto feed = std::make_unique<trading::feed::FeedHandler>(tap);
 
-    // pre-create venue slot so SE can look up symbols before first packet
-    const hft::IVenueState* vs = feed->ensure_venue(hft::VenueId{0});
-    const hft::IVenueState* venue_arr[] = {vs};
-    strategy.init_from(std::span<const hft::IVenueState*>{venue_arr, 1});
-
-    // --- UDP receive loop ---
-    hft::net::UdpReceiver receiver{static_cast<uint16_t>(signal_port)};
-    if (!receiver.is_valid()) {
-        std::cerr << "[trading_firm_node] Failed to bind UDP :" << signal_port << "\n";
-        return 1;
+    // --- per-venue feed receivers + SE registration ---
+    std::vector<std::unique_ptr<hft::net::UdpReceiver>> receivers;
+    std::vector<const hft::IVenueState*>                venue_states;
+    std::vector<trading::feed::FeedEventLoop::Venue>    loop_venues;
+    receivers.reserve(venue_cfgs.size());
+    for (std::size_t i = 0; i < venue_cfgs.size(); ++i) {
+        const hft::VenueId vid{static_cast<uint8_t>(i)};
+        receivers.push_back(
+            std::make_unique<hft::net::UdpReceiver>(venue_cfgs[i].feed_port));
+        if (!receivers[i]->is_valid()) {
+            std::cerr << "[trading_firm_node] Failed to bind UDP :"
+                      << venue_cfgs[i].feed_port << "\n";
+            return 1;
+        }
+        venue_states.push_back(feed->ensure_venue(vid));  // pre-create slot for SE
+        loop_venues.push_back({receivers[i].get(), feed.get(), vid});
     }
-    receiver.set_timeout_ms(100);  // check g_stop every 100 ms
+    strategy.init_from(
+        std::span<const hft::IVenueState*>{venue_states.data(), venue_states.size()});
+
+    // --- epoll-driven receive loop over all venue sockets ---
+    trading::feed::FeedEventLoop loop{
+        std::span<trading::feed::FeedEventLoop::Venue>{loop_venues.data(),
+                                                       loop_venues.size()}};
+
+    // Fold each exec-report socket into the same epoll loop (no reader threads).
+    for (auto& c : clients)
+        if (c->connected())
+            loop.add_source(c->fd(), [cp = c.get()] { cp->poll_once(); });
+
+    g_loop = &loop;  // let the signal handler stop the loop
 
     std::cout << "[trading_firm_node] Running (Ctrl-C to stop)...\n";
-
-    std::array<std::byte, 1500> buf{};
-    while (!g_stop) {
-        auto result = receiver.recv(buf);
-        if (!result.ok()) continue;  // timeout or transient error — loop again
-        feed->handle_packet(reinterpret_cast<const char*>(buf.data()), result.value(), hft::VenueId{1}); //! VenueId required by IFeedHandler signature
-    }
+    loop.run();  // blocks on epoll_wait until stop()
+    g_loop = nullptr;
 
     std::cout << "[trading_firm_node] Stopped.\n";
     return 0;
