@@ -4,6 +4,7 @@ add_executable(unit_tests
     test_matching_engine.cpp
     test_smart_order_router.cpp
     test_md_publisher.cpp
+    test_order_entry_gateway.cpp
 )
 target_link_libraries(unit_tests PRIVATE
     hft_common
@@ -13,6 +14,7 @@ target_link_libraries(unit_tests PRIVATE
     trading_firm_sor
     exchange_matching
     exchange_md_publisher
+    exchange_order_gateway
 )
 gtest_discover_tests(unit_tests)
 
