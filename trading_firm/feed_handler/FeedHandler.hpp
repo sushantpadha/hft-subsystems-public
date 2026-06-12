@@ -15,7 +15,7 @@ namespace trading::feed {
 
 namespace itch = hft::protocol::itch50;
 using hft::BookUpdate, hft::IVenueState, hft::Price, hft::Quantity, hft::Symbol, hft::Side, hft::SymbolId,
-    hft::ExecutionFill, hft::VenueId, hft::OrderId, hft::DepthEntry;
+    hft::ExecutionFill, hft::VenueId, hft::OrderId, hft::DepthEntry, hft::ChildOrderId, hft::OrderReferenceNumber;
 using OrderBook = hft::OrderBook<>;
 
 class VenueSlot : public hft::IVenueState
@@ -35,6 +35,7 @@ class VenueSlot : public hft::IVenueState
 
     virtual SymbolId lookup_symbol(const Symbol &) const noexcept override;
 
+    // ! does not set ORN
     virtual BookUpdate build_update(const Symbol &, uint64_t recv_ns, const ExecutionFill &) const override;
 
     virtual DepthEntry depth_at(const Symbol &, Side, int level) const override; // ! custom impl coz implementation is book-specific

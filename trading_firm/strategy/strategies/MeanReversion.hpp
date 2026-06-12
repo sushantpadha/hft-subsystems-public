@@ -20,6 +20,8 @@ public:
     static constexpr hft::Quantity BASE_QTY         = 5;
     static constexpr hft::Quantity MAX_QTY          = 50;
     static constexpr hft::Price    FLOW_SCALE       = 500;
+    static constexpr int64_t       MAX_LONG         = 20;
+    static constexpr int64_t       MAX_SHORT        = -20;
 private:
 
     const SEContext         &ctx_;

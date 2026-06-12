@@ -34,6 +34,8 @@ struct ReplaceOrderEvent {
 };
 
 struct BookUpdate {
+    OrderReferenceNumber exec_orn{};
+
     Symbol symbol{};
     Price bid_price{};
     Quantity bid_size{};

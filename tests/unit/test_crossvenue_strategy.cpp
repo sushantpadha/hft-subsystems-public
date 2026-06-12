@@ -30,6 +30,8 @@ struct RecordingSor : public hft::ISmartOrderRouter {
         routed.push_back(parent);
     }
     void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
+    std::optional<hft::ChildOrder> lookup_and_claim(hft::OrderReferenceNumber) override { return std::nullopt; }
+    std::optional<hft::OrderReferenceNumber> get_orn_for_token(const hft::OrderToken&) override { return std::nullopt; }
 };
 
 struct MockVenue : public hft::IVenueState {

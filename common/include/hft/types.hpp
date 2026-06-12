@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 
 namespace hft {
 
@@ -13,6 +15,8 @@ using OrderId  = uint64_t;
 using ConnId = uint32_t;
 using SeqNo = uint64_t;
 
+using ChildOrderId = uint64_t;
+using OrderReferenceNumber = uint64_t;
 
 struct DepthEntry {
     Price price;
@@ -62,3 +66,23 @@ using VenueId = uint8_t;
 using SymbolId = uint16_t;
 
 }  // namespace hft
+
+namespace std {
+
+template<> struct hash<hft::Symbol> {
+    size_t operator()(const hft::Symbol& s) const noexcept {
+        uint64_t v; std::memcpy(&v, s.data(), 8);
+        return std::hash<uint64_t>{}(v);
+    }
+};
+
+template<> struct hash<hft::OrderToken> {
+    size_t operator()(const hft::OrderToken& t) const noexcept {
+        uint64_t a, b = 0;
+        std::memcpy(&a, t.data(),     8);
+        std::memcpy(&b, t.data() + 8, 6);
+        return std::hash<uint64_t>{}(a) ^ (std::hash<uint64_t>{}(b) * 2654435761ULL);
+    }
+};
+
+}  // namespace std

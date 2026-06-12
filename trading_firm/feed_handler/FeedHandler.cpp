@@ -150,6 +150,7 @@ void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue
     Symbol        _sym{};
     ExecutionFill flow{};
     bool          changed = false;
+    OrderReferenceNumber orn{};
 
     // dispatch based on message type
     std::visit([&](const auto &msg) {
@@ -157,29 +158,33 @@ void FeedHandler::handle_packet(const char *data, size_t len, hft::VenueId venue
 
         if constexpr (std::is_same_v<Msg, itch::AddOrderMessage>) {
             _sym = hft::make_symbol(msg.stock);
+            orn = hft::common::swap64(msg.order_reference_number);
             changed = slot->add_order(_sym,
                 msg.buy_sell_indicator == 'B' ? Side::Buy : Side::Sell,
-                hft::common::swap64(msg.order_reference_number),
+                orn,
                 hft::common::swap32(msg.price),
                 hft::common::swap32(msg.shares)
             );
         }
         else if constexpr (std::is_same_v<Msg, itch::OrderExecutedMessage>) {
-            const OrderId oid = hft::common::swap64(msg.order_reference_number);
-            _sym = slot->symbol_for_order(oid); // before execute (order may be removed)
-            flow    = slot->execute_order(oid, hft::common::swap32(msg.executed_shares));
+            orn = hft::common::swap64(msg.order_reference_number);
+            _sym = slot->symbol_for_order(orn); // before execute (order may be removed)
+            flow    = slot->execute_order(orn, hft::common::swap32(msg.executed_shares));
             changed = flow.valid;
         }
         else if constexpr (std::is_same_v<Msg, itch::OrderCancelMessage>)
         {
-            const OrderId oid = hft::common::swap64(msg.order_reference_number);
-            _sym = slot->symbol_for_order(oid); // before cancel (order may be removed)
-            changed = slot->cancel_order(oid);
+            orn = hft::common::swap64(msg.order_reference_number);
+            _sym = slot->symbol_for_order(orn); // before cancel (order may be removed)
+            changed = slot->cancel_order(orn);
         }
     }, decoded.value());
 
-    if (changed)
-        sink_.on_book_update(slot->build_update(_sym, hft::now(), flow));
+    if (changed) {
+        auto update = slot->build_update(_sym, hft::now(), flow);
+        update.exec_orn = orn;
+        sink_.on_book_update(update);
+    }
 }
 
 } // namespace trading::feed

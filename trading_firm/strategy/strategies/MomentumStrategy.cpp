@@ -21,51 +21,44 @@ void MomentumStrategy::on_update(const hft::BookUpdate& u) {
     const auto fast = ctx_.fast_ma(idx);
     const auto slow = ctx_.slow_ma(idx);
 
+    auto it = ctx_.net_position_.find(u.symbol);
+    const auto pos = (it == ctx_.net_position_.end()) ? 0 : it->second;
     const auto cross = (fast > slow) - (fast < slow);
-    if(!st_[idx].in_pos){
-        if(cross > 0 && ctx_.signed_flow(idx)>FLOW_MIN){
-            if(router_){
-                hft::ParentOrder parent{};
-                parent.symbol = u.symbol;
-                parent.qty = 10;
-                parent.tif = hft::TimeInForce::Ioc;
-                parent.venue_id = vid;
-                parent.side = hft::Side::Buy;
-                parent.limit_price = u.ask_price+DELTA;
-                hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                router_->route_order(parent, out_child_orders);
-                if (!out_child_orders.empty()) {
-                    pending_idx_ = static_cast<int32_t>(idx);
-                    std::cerr << "[MOM] BUY " << std::string(u.symbol.data(), 8)
-                              << " qty=10 @" << parent.limit_price << "\n";
-                }
+    if (!has_pending_ && cross > 0 && ctx_.signed_flow(idx) > FLOW_MIN && pos < POSITION_LIMIT) {
+        if (router_) {
+            hft::ParentOrder parent{};
+            parent.symbol      = u.symbol;
+            parent.qty         = 10;
+            parent.tif         = hft::TimeInForce::Ioc;
+            parent.venue_id    = vid;
+            parent.side        = hft::Side::Buy;
+            parent.limit_price = u.ask_price + DELTA;
+            hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+            router_->route_order(parent, out_child_orders);
+            if (!out_child_orders.empty()) {
+                has_pending_ = true;
+                std::cerr << "[MOM] BUY " << std::string(u.symbol.data(), 8)
+                          << " qty=10 @" << parent.limit_price << "\n";
             }
-            st_[idx].in_pos = true;
-        } else if(cross < 0 && ctx_.signed_flow(idx)<-FLOW_MIN){
-            if(router_){
-                hft::ParentOrder parent{};
-                parent.symbol = u.symbol;
-                parent.qty = 10;
-                parent.tif = hft::TimeInForce::Ioc;
-                parent.venue_id = vid;
-                parent.side = hft::Side::Sell;
-                parent.limit_price = u.bid_price-DELTA;
-                hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
-                router_->route_order(parent, out_child_orders);
-                if (!out_child_orders.empty()) {
-                    pending_idx_ = static_cast<int32_t>(idx);
-                    std::cerr << "[MOM] SELL " << std::string(u.symbol.data(), 8)
-                              << " qty=10 @" << parent.limit_price << "\n";
-                }
-            }
-            st_[idx].in_pos = true;
         }
-    } else {
-        if(cross*st_[idx].prev_sign < 0){
-            st_[idx].in_pos = false;
+    } else if (!has_pending_ && cross < 0 && ctx_.signed_flow(idx) < -FLOW_MIN && pos > -POSITION_LIMIT) {
+        if (router_) {
+            hft::ParentOrder parent{};
+            parent.symbol      = u.symbol;
+            parent.qty         = 10;
+            parent.tif         = hft::TimeInForce::Ioc;
+            parent.venue_id    = vid;
+            parent.side        = hft::Side::Sell;
+            parent.limit_price = u.bid_price - DELTA;
+            hft::FixedVector<hft::ChildOrder, 16> out_child_orders;
+            router_->route_order(parent, out_child_orders);
+            if (!out_child_orders.empty()) {
+                has_pending_ = true;
+                std::cerr << "[MOM] SELL " << std::string(u.symbol.data(), 8)
+                          << " qty=10 @" << parent.limit_price << "\n";
+            }
         }
     }
-    if(cross != 0) st_[idx].prev_sign = cross;
 }
 
 }  // namespace trading::strategy

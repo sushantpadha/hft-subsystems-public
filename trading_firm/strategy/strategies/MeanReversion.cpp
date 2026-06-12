@@ -30,16 +30,21 @@ void MeanReversionStrategy::on_update(const hft::BookUpdate &update) {
 
     if (in_position_[idx]) return;
 
+    auto pit = ctx_.net_position_.find(update.symbol);
+    const int64_t pos = (pit == ctx_.net_position_.end()) ? 0 : pit->second;
+
     hft::ParentOrder parent{};
-    parent.symbol      = update.symbol;
-    parent.qty         = sizedQty(diff, flow);
-    parent.tif         = hft::TimeInForce::Ioc;
-    parent.venue_id    = vid;
+    parent.symbol   = update.symbol;
+    parent.qty      = sizedQty(diff, flow);
+    parent.tif      = hft::TimeInForce::Ioc;
+    parent.venue_id = vid;
 
     if (diff > 0) {
+        if (pos <= MAX_SHORT) return;
         parent.side        = hft::Side::Sell;
         parent.limit_price = update.bid_price;
     } else {
+        if (pos >= MAX_LONG) return;
         parent.side        = hft::Side::Buy;
         parent.limit_price = update.ask_price;
     }

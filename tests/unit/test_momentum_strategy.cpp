@@ -18,10 +18,20 @@ namespace {
 struct RecordingSor : public hft::ISmartOrderRouter {
     std::vector<hft::ParentOrder> routed;
     void route_order(const hft::ParentOrder& parent,
-                     hft::FixedVector<hft::ChildOrder, 16>& /*out*/) override {
+                     hft::FixedVector<hft::ChildOrder, 16>& out) override {
         routed.push_back(parent);
+        hft::ChildOrder c{};
+        c.child_id = routed.size();
+        c.symbol   = parent.symbol;
+        c.side     = parent.side;
+        c.price    = parent.limit_price;
+        c.quantity = parent.qty;
+        c.venue_id = parent.venue_id;
+        out.push_back(c);
     }
     void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
+    std::optional<hft::ChildOrder> lookup_and_claim(hft::OrderReferenceNumber) override { return std::nullopt; }
+    std::optional<hft::OrderReferenceNumber> get_orn_for_token(const hft::OrderToken&) override { return std::nullopt; }
 };
 
 // Mock venue — one venue id, single interned symbol (sid 0), balanced depth.
@@ -138,4 +148,56 @@ TEST(MomentumStrategy, NoSignalWithoutFlow) {
     }
     EXPECT_TRUE(h.sor.routed.empty())
         << "trend without aggressive buy flow should be vetoed by FLOW_MIN";
+}
+
+// has_pending_ gate: once an order fires, further signals are blocked until a
+// callback clears pending.
+TEST(MomentumStrategy, BlockedWhilePending) {
+    Harness h;
+    int64_t bid = 1'000'000, ask = bid + TICK;
+
+    for (std::size_t i = 0; i < SEContext::WINDOW_SLOW; ++i)
+        h.feed(make_book(1, "MOM     ", bid, ask));
+
+    for (int i = 0; i < 12; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask, 10));
+    }
+    const std::size_t after_first = h.sor.routed.size();
+    ASSERT_GT(after_first, 0u) << "first signal should fire";
+
+    // continue trend — should be blocked by has_pending_
+    for (int i = 0; i < 8; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask, 10));
+    }
+    EXPECT_EQ(h.sor.routed.size(), after_first)
+        << "has_pending_ must block subsequent fires until callback clears it";
+}
+
+// Callback clears pending and allows re-entry.
+TEST(MomentumStrategy, ReArmsAfterCallback) {
+    Harness h;
+    int64_t bid = 1'000'000, ask = bid + TICK;
+
+    for (std::size_t i = 0; i < SEContext::WINDOW_SLOW; ++i)
+        h.feed(make_book(1, "MOM     ", bid, ask));
+    for (int i = 0; i < 12; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask, 10));
+    }
+    const std::size_t after_first = h.sor.routed.size();
+    ASSERT_GT(after_first, 0u);
+
+    // simulate fill callback → clears has_pending_
+    hft::protocol::ouch42::OrderExecutedMessage exec{};
+    h.mom.on_order_executed(exec);
+
+    // new trend burst should fire again
+    for (int i = 0; i < 4; ++i) {
+        bid += TICK; ask += TICK;
+        h.feed(make_book(1, "MOM     ", bid, ask, 10));
+    }
+    EXPECT_GT(h.sor.routed.size(), after_first)
+        << "strategy should re-arm and fire after execution callback";
 }

@@ -17,10 +17,20 @@ namespace {
 struct RecordingSor : public hft::ISmartOrderRouter {
     std::vector<hft::ParentOrder> routed;
     void route_order(const hft::ParentOrder& parent,
-                     hft::FixedVector<hft::ChildOrder, 16>& /*out*/) override {
+                     hft::FixedVector<hft::ChildOrder, 16>& out) override {
         routed.push_back(parent);
+        hft::ChildOrder c{};
+        c.child_id = routed.size();
+        c.symbol   = parent.symbol;
+        c.side     = parent.side;
+        c.price    = parent.limit_price;
+        c.quantity = parent.qty;
+        c.venue_id = parent.venue_id;
+        out.push_back(c);
     }
     void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
+    std::optional<hft::ChildOrder> lookup_and_claim(hft::OrderReferenceNumber) override { return std::nullopt; }
+    std::optional<hft::OrderReferenceNumber> get_orn_for_token(const hft::OrderToken&) override { return std::nullopt; }
 };
 
 // Mock venue with MUTABLE per-level depth — SEContext::imbalance reads depth_qty,
@@ -134,4 +144,42 @@ TEST(ImbalanceStrategy, NoFireBelowPersistenceThreshold) {
     h.feed(make_book(1, "ABC     ", BID, ASK, 20));   // single imbalanced tick
     h.feed(make_book(1, "ABC     ", BID, ASK, 20));   // two (< K=3)
     EXPECT_TRUE(h.sor.routed.empty());
+}
+
+// has_pending_ blocks re-entry while order is live.
+TEST(ImbalanceStrategy, BlockedWhilePending) {
+    Harness h;
+    for (int i = 0; i < 6; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK));
+    h.venue.bid_q = 40; h.venue.ask_q = 10;
+    for (int i = 0; i < 4; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK, 20));
+    const std::size_t after_first = h.sor.routed.size();
+    ASSERT_GT(after_first, 0u);
+
+    // imbalance persists — further fires must be blocked
+    for (int i = 0; i < 6; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK, 20));
+    EXPECT_EQ(h.sor.routed.size(), after_first)
+        << "has_pending_ must block additional orders on same imbalance";
+}
+
+// Callback clears pending, allowing re-entry on fresh imbalance.
+TEST(ImbalanceStrategy, ReArmsAfterCallback) {
+    Harness h;
+    for (int i = 0; i < 6; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK));
+    h.venue.bid_q = 40; h.venue.ask_q = 10;
+    for (int i = 0; i < 4; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK, 20));
+    const std::size_t after_first = h.sor.routed.size();
+    ASSERT_GT(after_first, 0u);
+
+    hft::protocol::ouch42::OrderExecutedMessage exec{};
+    h.strat.on_order_executed(exec);
+
+    for (int i = 0; i < 4; ++i)
+        h.feed(make_book(1, "ABC     ", BID, ASK, 20));
+    EXPECT_GT(h.sor.routed.size(), after_first)
+        << "should re-arm and fire after execution callback";
 }

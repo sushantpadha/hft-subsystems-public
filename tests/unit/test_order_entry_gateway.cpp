@@ -8,8 +8,9 @@
 #include <chrono>
 
 #include "../../exchange/gateway/OrderEntryGateway.hpp"
+#include "../../exchange/gateway/ConnRegistry.hpp"
 #include "hft/ouch_42.hpp"
-#include "hft/interfaces/matching_engine.hpp"
+#include "hft/exchange_queue.hpp"
 #include "hft/net/tcp.hpp"
 #include "hft/endian.hpp"
 
@@ -19,24 +20,11 @@ using hft::common::swap32;
 using hft::common::swap64;
 
 // ---------------------------------------------------------------------------
-// Mock matching engine — returns whatever result_to_return is set to.
-// ---------------------------------------------------------------------------
-struct MockEngine : public hft::IMatchingEngine {
-    MatchResult result_to_return;
-
-    void process_order(const EnterOrderMessage&, MatchResult& out) override {
-        out = result_to_return;
-    }
-    void process_cancel_order(const CancelOrderMessage&, MatchResult& out) override {
-        out = result_to_return;
-    }
-};
-
-// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Connect to localhost:port, retrying until the server is ready.
+static constexpr std::size_t MAX_CONNS = 4;
+
 static int connect_to(uint16_t port) {
     for (int attempt = 0; attempt < 40; ++attempt) {
         int sock = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -86,159 +74,96 @@ static void write_msg(int fd, const T& msg) {
     hft::net::write_all(fd, buf);
 }
 
-// Read response: first byte is message_type, rest is the struct body.
-template <typename T>
-static std::pair<char, T> read_response(int fd) {
-    char type{};
-    ::recv(fd, &type, 1, MSG_WAITALL);
-    T msg{};
-    *reinterpret_cast<char*>(&msg) = type;
-    size_t remaining = sizeof(T) - 1;
-    ::recv(fd, reinterpret_cast<char*>(&msg) + 1, remaining, MSG_WAITALL);
-    return {type, msg};
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-// Each test gets a unique port so parallel or back-to-back runs don't conflict.
-// The gateway's run() loops forever; we detach the thread and let it die with
-// the test process. The client connection drives the single handle() call.
 
-// An accepted enter order must produce an 'A' message with correct fields.
-TEST(OrderEntryGatewayTest, EnterOrderSendsAccept) {
+// Enter order must push a WorkItem with kind='O' and correct fields onto ring.
+TEST(OrderEntryGatewayTest, EnterOrderPushedToRing) {
     constexpr uint16_t PORT = 19101;
-    MockEngine engine;
-    Accept acc{};
-    std::copy_n("00000000100000", 14, acc.user_order_token.begin());
-    acc.order_reference_number = 42;
-    acc.buy_sell_indicator     = hft::Side::Buy;
-    std::copy_n("AAPL    ", 8, acc.symbol.begin());
-    acc.price          = 100000;
-    acc.order_quantity = 10;
-    acc.tif            = hft::TimeInForce::Day;
-    acc.is_displayed   = true;
-    acc.capacity       = hft::Capacity::Other;
-    acc.timestamp      = 0;
-    engine.result_to_return.accepted = acc;
+    std::array<hft::IngressRing, MAX_CONNS> rings{};
+    ConnRegistry reg;
 
-    OrderEntryGateway gw{"test", PORT, engine};
+    OrderEntryGateway gw{"test", PORT, rings.data(), MAX_CONNS, reg};
     std::thread([&gw]() { gw.run(); }).detach();
 
     int sock = connect_to(PORT);
     ASSERT_GE(sock, 0) << "could not connect to gateway";
 
-    write_msg(sock, make_enter());
+    write_msg(sock, make_enter('B', 10, 100000));
     ::shutdown(sock, SHUT_WR);
 
-    auto [type, msg] = read_response<OrderAcceptedMessage>(sock);
+    // Find which slot was assigned by scanning all rings.
+    hft::WorkItem item{};
+    bool found = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (!found && std::chrono::steady_clock::now() < deadline) {
+        for (auto& r : rings) {
+            if (r.try_pop(item)) { found = true; break; }
+        }
+        if (!found) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
     ::close(sock);
 
-    EXPECT_EQ(type, 'A');
-    EXPECT_EQ(swap32(msg.shares), 10u);
-    EXPECT_EQ(swap64(msg.order_reference_number), 42u);
-    EXPECT_EQ(msg.buy_sell_indicator, 'B');
+    ASSERT_TRUE(found) << "no WorkItem appeared in any ring";
+    EXPECT_EQ(item.kind, 'O');
+    EXPECT_EQ(swap32(item.enter.shares), 10u);
+    EXPECT_EQ(swap32(item.enter.price), 100000u);
+    EXPECT_EQ(item.enter.buy_sell_indicator, 'B');
+    EXPECT_EQ(std::string(item.route_stock, 8), "AAPL    ");
 }
 
-// A rejected enter order must produce a 'J' message.
-TEST(OrderEntryGatewayTest, EnterOrderSendsReject) {
+// Cancel order must push a WorkItem with kind='X' after a prior enter establishes the token→symbol map.
+TEST(OrderEntryGatewayTest, CancelOrderPushedToRing) {
     constexpr uint16_t PORT = 19102;
-    MockEngine engine;
-    Reject rej{};
-    std::copy_n("00000000100000", 14, rej.user_order_token.begin());
-    rej.reason    = hft::RejectReason::MarketClosed;
-    rej.timestamp = 0;
-    engine.result_to_return.rejected = rej;
+    std::array<hft::IngressRing, MAX_CONNS> rings{};
+    ConnRegistry reg;
 
-    OrderEntryGateway gw{"test", PORT, engine};
+    OrderEntryGateway gw{"test", PORT, rings.data(), MAX_CONNS, reg};
     std::thread([&gw]() { gw.run(); }).detach();
 
     int sock = connect_to(PORT);
     ASSERT_GE(sock, 0);
 
+    // First send an enter to register token→symbol mapping.
     write_msg(sock, make_enter());
-    ::shutdown(sock, SHUT_WR);
-
-    auto [type, msg] = read_response<OrderRejectedMessage>(sock);
-    ::close(sock);
-
-    EXPECT_EQ(type, 'J');
-}
-
-// A cancel order must produce a 'C' message with the correct share count.
-TEST(OrderEntryGatewayTest, CancelOrderSendsCancelled) {
-    constexpr uint16_t PORT = 19103;
-    MockEngine engine;
-    Cancel can{};
-    std::copy_n("00000000100000", 14, can.user_order_token.begin());
-    can.canceled_shares = 10;
-    can.reason          = hft::CancelReason::UserRequest;
-    can.timestamp       = 0;
-    engine.result_to_return.cancelled = can;
-
-    OrderEntryGateway gw{"test", PORT, engine};
-    std::thread([&gw]() { gw.run(); }).detach();
-
-    int sock = connect_to(PORT);
-    ASSERT_GE(sock, 0);
-
+    // Then send a cancel.
     write_msg(sock, make_cancel(10));
     ::shutdown(sock, SHUT_WR);
 
-    auto [type, msg] = read_response<OrderCancelledMessage>(sock);
+    // Drain both work items.
+    hft::WorkItem item1{}, item2{};
+    bool found1 = false, found2 = false;
+    hft::IngressRing* hit_ring = nullptr;
+
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while ((!found1 || !found2) && std::chrono::steady_clock::now() < deadline) {
+        for (auto& r : rings) {
+            if (!found1 && r.try_pop(item1)) { found1 = true; hit_ring = &r; }
+            else if (found1 && hit_ring == &r && r.try_pop(item2)) { found2 = true; }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
     ::close(sock);
 
-    EXPECT_EQ(type, 'C');
-    EXPECT_EQ(swap32(msg.canceled_shares), 10u);
+    ASSERT_TRUE(found1) << "enter WorkItem not found";
+    EXPECT_EQ(item1.kind, 'O');
+
+    ASSERT_TRUE(found2) << "cancel WorkItem not found";
+    EXPECT_EQ(item2.kind, 'X');
+    EXPECT_EQ(std::string(item2.route_stock, 8), "AAPL    ");
+    EXPECT_EQ(swap32(item2.cancel.shares), 10u);
 }
 
-// An accepted order that also crosses must produce 'A' then 'E'.
-TEST(OrderEntryGatewayTest, EnterOrderSendsAcceptThenExecute) {
-    constexpr uint16_t PORT = 19104;
-    MockEngine engine;
-    Accept acc{};
-    std::copy_n("00000000100000", 14, acc.user_order_token.begin());
-    acc.order_reference_number = 1;
-    acc.buy_sell_indicator     = hft::Side::Buy;
-    std::copy_n("AAPL    ", 8, acc.symbol.begin());
-    acc.price = 100000; acc.order_quantity = 10;
-    acc.tif = hft::TimeInForce::Day; acc.is_displayed = true;
-    acc.capacity = hft::Capacity::Other; acc.timestamp = 0;
-    engine.result_to_return.accepted = acc;
-
-    Fill fill{};
-    std::copy_n("00000000100000", 14, fill.user_order_token.begin());
-    fill.shares   = 10;
-    fill.price    = 100000;
-    fill.match_id = 99;
-    fill.role     = hft::LiquidityRole::Maker;
-    fill.timestamp = 0;
-    engine.result_to_return.executions.push_back(fill);
-
-    OrderEntryGateway gw{"test", PORT, engine};
-    std::thread([&gw]() { gw.run(); }).detach();
-
-    int sock = connect_to(PORT);
-    ASSERT_GE(sock, 0);
-
-    write_msg(sock, make_enter());
-    ::shutdown(sock, SHUT_WR);
-
-    auto [type_a, acc_msg]  = read_response<OrderAcceptedMessage>(sock);
-    auto [type_e, exec_msg] = read_response<OrderExecutedMessage>(sock);
-    ::close(sock);
-
-    EXPECT_EQ(type_a, 'A');
-    EXPECT_EQ(type_e, 'E');
-    EXPECT_EQ(swap32(exec_msg.executed_shares), 10u);
-    EXPECT_EQ(swap64(exec_msg.match_number), 99u);
-}
-
-// An unknown message type must close the connection without crashing the gateway.
+// Unknown message type must close the connection without crashing the gateway.
 TEST(OrderEntryGatewayTest, UnknownMessageTypeClosesConnection) {
-    constexpr uint16_t PORT = 19105;
-    MockEngine engine;
-    OrderEntryGateway gw{"test", PORT, engine};
+    constexpr uint16_t PORT = 19103;
+    std::array<hft::IngressRing, MAX_CONNS> rings{};
+    ConnRegistry reg;
+
+    OrderEntryGateway gw{"test", PORT, rings.data(), MAX_CONNS, reg};
     std::thread([&gw]() { gw.run(); }).detach();
 
     int sock = connect_to(PORT);
@@ -253,4 +178,71 @@ TEST(OrderEntryGatewayTest, UnknownMessageTypeClosesConnection) {
     char buf{};
     EXPECT_LE(::recv(sock, &buf, 1, 0), 0);
     ::close(sock);
+}
+
+// Gateway must populate route_stock correctly from the enter message symbol.
+TEST(OrderEntryGatewayTest, EnterOrderRouteStockSet) {
+    constexpr uint16_t PORT = 19104;
+    std::array<hft::IngressRing, MAX_CONNS> rings{};
+    ConnRegistry reg;
+
+    OrderEntryGateway gw{"test", PORT, rings.data(), MAX_CONNS, reg};
+    std::thread([&gw]() { gw.run(); }).detach();
+
+    int sock = connect_to(PORT);
+    ASSERT_GE(sock, 0);
+
+    auto msg = make_enter();
+    std::memcpy(msg.stock, "TSLA    ", 8);
+    write_msg(sock, msg);
+    ::shutdown(sock, SHUT_WR);
+
+    hft::WorkItem item{};
+    bool found = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (!found && std::chrono::steady_clock::now() < deadline) {
+        for (auto& r : rings) {
+            if (r.try_pop(item)) { found = true; break; }
+        }
+        if (!found) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ::close(sock);
+
+    ASSERT_TRUE(found);
+    EXPECT_EQ(std::string(item.route_stock, 8), "TSLA    ");
+}
+
+// Sell order must arrive with correct side indicator.
+TEST(OrderEntryGatewayTest, SellOrderPushedToRing) {
+    constexpr uint16_t PORT = 19105;
+    std::array<hft::IngressRing, MAX_CONNS> rings{};
+    ConnRegistry reg;
+
+    OrderEntryGateway gw{"test", PORT, rings.data(), MAX_CONNS, reg};
+    std::thread([&gw]() { gw.run(); }).detach();
+
+    int sock = connect_to(PORT);
+    ASSERT_GE(sock, 0);
+
+    write_msg(sock, make_enter('S', 5, 200000));
+    ::shutdown(sock, SHUT_WR);
+
+    hft::WorkItem item{};
+    bool found = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (!found && std::chrono::steady_clock::now() < deadline) {
+        for (auto& r : rings) {
+            if (r.try_pop(item)) { found = true; break; }
+        }
+        if (!found) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ::close(sock);
+
+    ASSERT_TRUE(found);
+    EXPECT_EQ(item.kind, 'O');
+    EXPECT_EQ(item.enter.buy_sell_indicator, 'S');
+    EXPECT_EQ(swap32(item.enter.shares), 5u);
+    EXPECT_EQ(swap32(item.enter.price), 200000u);
 }

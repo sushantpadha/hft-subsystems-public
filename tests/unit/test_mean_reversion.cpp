@@ -51,6 +51,8 @@ struct RecordingSor : public hft::ISmartOrderRouter {
         out.push_back(c);
     }
     void route_order(const hft::CancelOrder&, hft::FixedVector<hft::CancelOrder, 16>&) override {}
+    std::optional<hft::ChildOrder> lookup_and_claim(hft::OrderReferenceNumber) override { return std::nullopt; }
+    std::optional<hft::OrderReferenceNumber> get_orn_for_token(const hft::OrderToken&) override { return std::nullopt; }
 };
 
 // Builds a BookUpdate with recv_ns stamped now (required for isFresh).
@@ -242,4 +244,33 @@ TEST(MeanReversionStrategy, InPositionPreventsDoubleEntry) {
     fx.feed(make_update(0, sym, bid + 20, ask + 20));  // second spike — blocked
     EXPECT_EQ(fx.sor.routed.size(), after_first)
         << "in_position_ guard must prevent a second entry";
+}
+
+// ── Position limit guard ──────────────────────────────────────────────────────
+
+TEST(MeanReversionStrategy, SellBlockedAtMaxShort) {
+    Fixture fx;
+    const hft::Price bid = 10'000, ask = 10'100;
+    hft::Symbol sym = warmup(fx, 0, bid, ask);
+
+    // Simulate net position at MAX_SHORT (already maximally short).
+    const_cast<SEContext&>(fx.se.ctx()).net_position_[sym] = MeanReversionStrategy::MAX_SHORT;
+
+    // spike up → would normally sell, but position is at max short
+    fx.feed(make_update(0, sym, bid + 20, ask + 20));
+    EXPECT_TRUE(fx.sor.routed.empty())
+        << "sell must be blocked when position is already at MAX_SHORT";
+}
+
+TEST(MeanReversionStrategy, BuyBlockedAtMaxLong) {
+    Fixture fx;
+    const hft::Price bid = 10'000, ask = 10'100;
+    hft::Symbol sym = warmup(fx, 0, bid, ask);
+
+    const_cast<SEContext&>(fx.se.ctx()).net_position_[sym] = MeanReversionStrategy::MAX_LONG;
+
+    // spike down → would normally buy, but position is at max long
+    fx.feed(make_update(0, sym, bid - 20, ask - 20));
+    EXPECT_TRUE(fx.sor.routed.empty())
+        << "buy must be blocked when position is already at MAX_LONG";
 }

@@ -32,48 +32,48 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
         
         if (other_u.symbol != u.symbol) continue;
 
-        if (hft::now() - other_u.recv_ns > FRESHNESS_NS) continue;
+        if (is_stale(u) || is_stale(other_u)) continue;
 
         auto& state = st_[idx][other_vid];
+
+        auto pit = ctx_.net_position_.find(u.symbol);
+        const int64_t pos = (pit == ctx_.net_position_.end()) ? 0 : pit->second;
 
         // Current venue bid > Other venue ask (Other venue is lagging)
         if (u.bid_price > other_u.ask_price && other_u.ask_price > 0) {
             if (u.bid_size >= SIZE_MIN && other_u.ask_size >= SIZE_MIN) {
                 state.persist_count++;
-                if (state.persist_count >= PERSIST_MIN && !state.in_pos) {
+                if (state.persist_count >= PERSIST_MIN && !state.has_pending && pos < MAX_LONG) {
                     if (router_) {
-                        // Limit order size to the minimum liquidity available across both legs
                         uint32_t trade_qty = std::min(u.bid_size, other_u.ask_size);
 
-                        // 1. Buy the cheap/lagging venue
                         hft::ParentOrder buy_parent{};
-                        buy_parent.symbol = u.symbol;
-                        buy_parent.qty = trade_qty;
-                        buy_parent.tif = hft::TimeInForce::Ioc;
-                        buy_parent.venue_id = other_vid;
-                        buy_parent.side = hft::Side::Buy;
+                        buy_parent.symbol      = u.symbol;
+                        buy_parent.qty         = trade_qty;
+                        buy_parent.tif         = hft::TimeInForce::Ioc;
+                        buy_parent.venue_id    = other_vid;
+                        buy_parent.side        = hft::Side::Buy;
                         buy_parent.limit_price = other_u.ask_price;
                         hft::FixedVector<hft::ChildOrder, 16> buy_children;
-                        
-                        // 2. Sell the rich/leading venue
+
                         hft::ParentOrder sell_parent{};
-                        sell_parent.symbol = u.symbol;
-                        sell_parent.qty = trade_qty;
-                        sell_parent.tif = hft::TimeInForce::Ioc;
-                        sell_parent.venue_id = vid;
-                        sell_parent.side = hft::Side::Sell;
+                        sell_parent.symbol      = u.symbol;
+                        sell_parent.qty         = trade_qty;
+                        sell_parent.tif         = hft::TimeInForce::Ioc;
+                        sell_parent.venue_id    = vid;
+                        sell_parent.side        = hft::Side::Sell;
                         sell_parent.limit_price = u.bid_price;
                         hft::FixedVector<hft::ChildOrder, 16> sell_children;
 
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
+                        state.has_pending = true;
                         if (!buy_children.empty() && !sell_children.empty())
                             std::cerr << "[CV] ARB BUY@v" << (int)other_vid
                                       << " SELL@v" << (int)vid
                                       << " " << std::string(u.symbol.data(), 8)
                                       << " qty=" << buy_parent.qty << "\n";
                     }
-                    state.in_pos = true;
                 }
             } else {
                 state.persist_count = 0;
@@ -84,49 +84,44 @@ void CrossVenueStrategy::on_update(const hft::BookUpdate& u) {
         else if (other_u.bid_price > u.ask_price && u.ask_price > 0) {
             if (other_u.bid_size >= SIZE_MIN && u.ask_size >= SIZE_MIN) {
                 state.persist_count++;
-                if (state.persist_count >= PERSIST_MIN && !state.in_pos) {
+                if (state.persist_count >= PERSIST_MIN && !state.has_pending && pos < MAX_LONG) {
                     if (router_) {
-                        // Limit order size to the minimum liquidity available across both legs
                         uint32_t trade_qty = std::min(other_u.bid_size, u.ask_size);
 
-                        // 1. Buy the cheap/lagging venue
                         hft::ParentOrder buy_parent{};
-                        buy_parent.symbol = u.symbol;
-                        buy_parent.qty = trade_qty;
-                        buy_parent.tif = hft::TimeInForce::Ioc;
-                        buy_parent.venue_id = vid;
-                        buy_parent.side = hft::Side::Buy;
+                        buy_parent.symbol      = u.symbol;
+                        buy_parent.qty         = trade_qty;
+                        buy_parent.tif         = hft::TimeInForce::Ioc;
+                        buy_parent.venue_id    = vid;
+                        buy_parent.side        = hft::Side::Buy;
                         buy_parent.limit_price = u.ask_price;
                         hft::FixedVector<hft::ChildOrder, 16> buy_children;
 
-                        // 2. Sell the rich/leading venue
                         hft::ParentOrder sell_parent{};
-                        sell_parent.symbol = u.symbol;
-                        sell_parent.qty = trade_qty;
-                        sell_parent.tif = hft::TimeInForce::Ioc;
-                        sell_parent.venue_id = other_vid;
-                        sell_parent.side = hft::Side::Sell;
+                        sell_parent.symbol      = u.symbol;
+                        sell_parent.qty         = trade_qty;
+                        sell_parent.tif         = hft::TimeInForce::Ioc;
+                        sell_parent.venue_id    = other_vid;
+                        sell_parent.side        = hft::Side::Sell;
                         sell_parent.limit_price = other_u.bid_price;
                         hft::FixedVector<hft::ChildOrder, 16> sell_children;
 
                         router_->route_order(buy_parent, buy_children);
                         router_->route_order(sell_parent, sell_children);
+                        state.has_pending = true;
                         if (!buy_children.empty() && !sell_children.empty())
                             std::cerr << "[CV] ARB BUY@v" << (int)vid
                                       << " SELL@v" << (int)other_vid
                                       << " " << std::string(u.symbol.data(), 8)
                                       << " qty=" << buy_parent.qty << "\n";
                     }
-                    state.in_pos = true;
                 }
             } else {
                 state.persist_count = 0;
             }
         } else {
             state.persist_count = 0;
-            if (u.bid_price <= other_u.ask_price && u.ask_price >= other_u.bid_price) {
-                state.in_pos = false;
-            }
+            state.has_pending = false;
         }
     }
 }

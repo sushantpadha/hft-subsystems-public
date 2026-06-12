@@ -369,6 +369,8 @@ int main(int argc, char** argv) {
     strategy.add_strategy(&obi);
     strategy.add_exec_listener(&momentum);
     strategy.add_exec_listener(&mean_rev);
+    strategy.add_exec_listener(&cross_venue);
+    strategy.add_exec_listener(&obi);
     exec_report_router.add_listener(strategy);
 
     trading::risk::RiskFeedTap tap{

@@ -6,6 +6,7 @@
 #include "hft/values.hpp"
 #include <array>
 #include <span>
+#include <unordered_map>
 
 namespace trading::strategy {
 
@@ -33,6 +34,7 @@ struct SEContext {
     // -- per-venue ----------------------------------------------------
     std::array<const IVenueState*, MAX_VENUES> states{};
     std::array<uint8_t,            MAX_VENUES> active_count{};
+    std::unordered_map<hft::Symbol, int64_t>   net_position_{};
 
     // -- per-(venue, symbol), flat index via book_index(vid, sid) -----
     std::array<BookUpdate,                           MAX_BOOKS> updates{};
