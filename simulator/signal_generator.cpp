@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -529,8 +530,11 @@ int main(int argc, char** argv) {
     OuchVenueClient client_b{cfg.ip, exchange_port + 1};  // only used by xvenue
 
     // --- read side: FeedHandler fed from the exchange's ITCH feed ---
+    // Heap-allocate: sizeof(FeedHandler) is ~24 MB (inline per-symbol books),
+    // far larger than the 8 MB stack, so a stack local would overflow.
     NullSink sink;
-    trading::feed::FeedHandler feed{sink};
+    auto feed_owner = std::make_unique<trading::feed::FeedHandler>(sink);
+    trading::feed::FeedHandler& feed = *feed_owner;
 
     // Background receive loop(s) keep the FeedHandler's book current.
     // NOTE: the feed thread writes the book while an inject_* reads it from the

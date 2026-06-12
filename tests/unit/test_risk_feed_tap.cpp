@@ -17,6 +17,7 @@
 #include "hft/ouch_42.hpp"
 
 #include <cstring>
+#include <span>
 #include <vector>
 
 using trading::risk::RiskFeedTap;
@@ -60,7 +61,8 @@ RiskGateway make_risk() { return RiskGateway{1000, 500, 1'000'000}; }
 TEST(RiskFeedTap, ForwardsUpdatesToDownstream) {
     RecordingSink sink;
     RiskGateway   risk = make_risk();
-    RiskFeedTap   tap{sink, risk};
+    RiskGateway*  risk_arr[] = {&risk};
+    RiskFeedTap   tap{sink, std::span<RiskGateway* const>{risk_arr}};
 
     tap.on_book_update(make_update(1'000'000, 1'000'200));
     tap.on_book_update(make_update(1'000'100, 1'000'300));
@@ -73,7 +75,8 @@ TEST(RiskFeedTap, ForwardsUpdatesToDownstream) {
 TEST(RiskFeedTap, FreshUpdateArmsTheCollar) {
     RecordingSink sink;
     RiskGateway   risk = make_risk();
-    RiskFeedTap   tap{sink, risk};
+    RiskGateway*  risk_arr[] = {&risk};
+    RiskFeedTap   tap{sink, std::span<RiskGateway* const>{risk_arr}};
 
     // mid = (1'000'000 + 1'000'200) / 2 = 1'000'100; band = 5% = 50'005.
     tap.on_book_update(make_update(1'000'000, 1'000'200));
@@ -93,7 +96,8 @@ TEST(RiskFeedTap, FreshUpdateArmsTheCollar) {
 TEST(RiskFeedTap, StaleUpdateDoesNotSetReference) {
     RecordingSink sink;
     RiskGateway   risk = make_risk();
-    RiskFeedTap   tap{sink, risk};
+    RiskGateway*  risk_arr[] = {&risk};
+    RiskFeedTap   tap{sink, std::span<RiskGateway* const>{risk_arr}};
 
     // Stale book: tap must NOT update the reference price.
     tap.on_book_update(make_update(1'000'000, 1'000'200, /*stale=*/true));
@@ -110,11 +114,30 @@ TEST(RiskFeedTap, StaleUpdateDoesNotSetReference) {
 TEST(RiskFeedTap, ZeroMidDoesNotSetReference) {
     RecordingSink sink;
     RiskGateway   risk = make_risk();
-    RiskFeedTap   tap{sink, risk};
+    RiskGateway*  risk_arr[] = {&risk};
+    RiskFeedTap   tap{sink, std::span<RiskGateway* const>{risk_arr}};
 
     tap.on_book_update(make_update(0, 0));  // empty book, mid == 0
 
     char reason[32] = {};
     auto wild = make_order(/*shares=*/10, /*price=*/2'000'000);
     EXPECT_TRUE(risk.validate_order(wild, reason));  // collar still disarmed
+}
+
+// The point of per-venue risk: a venue-0 update must arm only venue 0's collar,
+// leaving venue 1's gateway untouched.
+TEST(RiskFeedTap, RoutesReferencePricePerVenue) {
+    RecordingSink sink;
+    RiskGateway   r0 = make_risk();
+    RiskGateway   r1 = make_risk();
+    RiskGateway*  risk_arr[] = {&r0, &r1};
+    RiskFeedTap   tap{sink, std::span<RiskGateway* const>{risk_arr}};
+
+    // make_update() stamps venue_id 0, so only r0 should get a reference price.
+    tap.on_book_update(make_update(1'000'000, 1'000'200));
+
+    char reason[32] = {};
+    auto out_band = make_order(/*shares=*/10, /*price=*/2'000'000);
+    EXPECT_FALSE(r0.validate_order(out_band, reason));  // venue 0 collar armed -> reject
+    EXPECT_TRUE(r1.validate_order(out_band, reason));   // venue 1 untouched -> passes
 }

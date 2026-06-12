@@ -38,6 +38,7 @@ target_include_directories(trading_firm_node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(trading_firm_node PRIVATE
     hft_common
     trading_firm_feed_handler
+    trading_firm_feed_event_loop
     trading_firm_exec_router
     trading_firm_risk
     trading_firm_sor
