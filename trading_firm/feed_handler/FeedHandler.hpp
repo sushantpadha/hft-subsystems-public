@@ -44,7 +44,6 @@ class VenueSlot : public hft::IVenueState
     virtual ExecutionFill execute_order(OrderId, Quantity) override;
 
     virtual bool cancel_order(OrderId) override;
-    virtual bool replace_order(OrderId, OrderId, Price, Quantity) override;
 
     virtual void set_stale(bool) override;
 

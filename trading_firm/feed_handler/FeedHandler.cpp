@@ -92,16 +92,6 @@ bool VenueSlot::cancel_order(OrderId id) {
     return ok;
 }
 
-bool VenueSlot::replace_order(OrderId old_id, OrderId new_id, Price price, Quantity qty)
-{
-    auto it = orders_syms_.find(old_id);
-    if (it == orders_syms_.end()) return false;
-    SymbolId sid = it->second;
-    bool ok = books_[sid].replace_order(old_id, new_id, price, qty);
-    if (ok) { orders_syms_.erase(it); orders_syms_[new_id] = sid; }
-    return ok;
-}
-
 // ---- FeedHandler helpers --------------------------------------------------
 
 FeedHandler::FeedHandler(hft::IMarketDataSink &sink) : sink_(sink) {}

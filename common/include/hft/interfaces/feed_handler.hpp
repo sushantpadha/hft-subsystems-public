@@ -47,8 +47,6 @@ public:
 
     virtual bool cancel_order(OrderId) = 0;
 
-    virtual bool replace_order(OrderId, OrderId, Price, Quantity) = 0;
-
     // set_stale: FH calls on seq gap (true) and after K=3 recovery (false).
     virtual void     set_stale(bool) = 0;
 };
