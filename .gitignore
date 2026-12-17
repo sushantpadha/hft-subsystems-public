@@ -23,3 +23,4 @@ Thumbs.db
 # Local scratch simulator tooling
 stub_simulator/
 tmp/
+.agents/memory/local/
